@@ -1,0 +1,25 @@
+⚙️ Installation de l’environnement virtuel (Backend Django)
+
+1-Créer un environnement virtuel
+Dans le dossier du backend :
+
+python -m venv .venv
+
+
+2-Activer l’environnement :
+
+Sous Windows :
+
+.venv\Scripts\activate
+ 
+
+3-Installer les dépendances :
+Une fois l’environnement activé :
+
+pip install -r requirements.txt
+
+
+Vérifier l’installation
+Lancer le serveur pour vérifier :
+
+python manage.py runserver

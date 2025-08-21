@@ -1,0 +1,11 @@
+# Core
+ultralytics>=8.2.0,<9
+torch>=2.2.0,<3
+torchvision>=0.17.0,<0.19
+
+# Imaging & utils
+opencv-python>=4.8.0,<5
+numpy>=1.24,<3
+tqdm>=4.66,<5
+shapely>=2.0,<3
+Pillow>=10,<12

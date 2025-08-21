@@ -1,0 +1,22 @@
+lien de dataset depuis kaggle : https://www.kaggle.com/datasets/thedatasith/sku110k-annotations
+
+Dataset – SKU110K (après nettoyage & conversion YOLO)
+ Structure finale du dataset : 
+
+Après téléchargement depuis Kaggle et nettoyage (suppression des images/annotations corrompues ou manquantes..), le dataset a été converti au format YOLO.
+La structure des dossiers est la suivante :
+
+
+
+dataset/
+│
+├── images/
+│   ├── train/   # 5021 images
+│   ├── val/     # 366 images
+│   └── test/    # 1771 images
+│
+└── labels/
+    ├── train/   # 5021 fichiers .txt (YOLO format)
+    ├── val/     # 366 fichiers .txt
+    └── test/    # 1771 fichiers .txt
+et le fichier data.yaml

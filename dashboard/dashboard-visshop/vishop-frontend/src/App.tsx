@@ -1,0 +1,837 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  PieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as BarTooltip
+} from "recharts";
+import { AlertTriangle, Bell, Gauge, Image as ImageIcon, Package, Rows3, Settings, Upload, Search, CheckCircle2, Trash2, Check, X } from "lucide-react";
+
+/* Brand palette */
+const BRAND = {
+  primaryDark:   "#5025d1",
+  primary:       "#673de6",
+  indigo:        "#6366F1",
+  azure:         "#357df9",
+  azureDark:     "#265ab2",
+  danger:        "#fc5185",
+  dangerDark:    "#d63163",
+  grayBg:        "#f2f3f6",
+  warning:       "#f59e0b",
+  alert:         "#ef4444",
+};
+
+/* Types */
+type Stats  = { totalShelves: number; totalProducts: number; fillPct: number; emptyPct: number };
+type Shelf  = { id: string; totalProducts: number; emptyPct: number; status: "OK"|"Warning"|"Alert"; isFilled?: boolean };
+
+type AlertT = {
+  id: string;
+  createdAt: string;
+  severity: "warning" | "alert";
+  shelfId: string;
+  emptyPct: number;
+  gaps: number;
+  products: number;
+  message: string;
+  imageUrl?: string;
+  sentToTelegram?: boolean;
+  read?: boolean;
+};
+
+type Config = {
+  alerts_enabled: boolean;            // legacy
+  save_alerts?: boolean;              // store alerts in dashboard
+  retention_days?: number;
+
+  telegram_chat_id: string;
+  warn_empty_pct: number;
+  warn_min_products: number;
+  alert_empty_pct: number;
+  alert_min_products: number;
+
+  empty_conf: number | string;
+  product_conf: number | string;
+  shelf_conf: number | string;
+
+  draw_shelf_boxes?: boolean;
+  draw_empty_boxes?: boolean;
+  draw_boxes?: boolean;               // legacy fallback
+
+  store_name: string;
+  timezone: string;
+};
+
+const numberFmt  = (n?: number) => (typeof n === "number" ? n.toLocaleString() : "—");
+const percentFmt = (p?: number) => (typeof p === "number" ? `${p.toFixed(1)}%` : "—");
+
+/* Donut */
+function OverallDonutBrand({
+  fillPct,
+  emptyPct,
+  title = "Shelf Fill Rate",
+  subtitle = "Overall image (Filled vs Empty)",
+}: {
+  fillPct: number; emptyPct: number; title?: string; subtitle?: string;
+}) {
+  const data = [
+    { name: "Filled", value: Math.max(0, Math.min(100, fillPct)) },
+    { name: "Empty",  value: Math.max(0, Math.min(100, emptyPct)) },
+  ];
+
+  return (
+    <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+      <div className="mb-1 text-lg font-semibold">{title}</div>
+      <div className="mb-4 text-sm text-zinc-500">{subtitle}</div>
+
+      <div className="relative mx-auto h-[360px] w-full">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <div className="text-5xl font-extrabold tracking-tight text-zinc-900">
+            {fillPct.toFixed(1)}%
+          </div>
+          <div className="mt-1 text-xs uppercase tracking-wide text-zinc-500">Filled</div>
+        </div>
+
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <defs>
+              <linearGradient id="gradFilled" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%"  stopColor={BRAND.indigo} />
+                <stop offset="100%" stopColor={BRAND.azure} />
+              </linearGradient>
+              <linearGradient id="gradEmpty" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%"  stopColor={BRAND.danger} />
+                <stop offset="100%" stopColor={BRAND.dangerDark} />
+              </linearGradient>
+            </defs>
+
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="name"
+              innerRadius={92}
+              outerRadius={124}
+              startAngle={90}
+              endAngle={-270}
+              paddingAngle={2}
+              stroke="transparent"
+              style={{ filter: "drop-shadow(0 2px 10px rgba(0,0,0,.08))" }}
+              isAnimationActive
+            >
+              <Cell fill="url(#gradFilled)" />
+              <Cell fill="url(#gradEmpty)" />
+            </Pie>
+
+            <ReTooltip
+              formatter={(v: any, n: any) => [`${Number(v).toFixed(1)}%`, n]}
+              contentStyle={{
+                borderRadius: 12,
+                border: "1px solid rgba(0,0,0,.08)",
+                boxShadow: "0 8px 24px rgba(0,0,0,.08)",
+              }}
+            />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div className="mt-3 flex items-center justify-center gap-8 text-sm">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-2.5 w-2.5 rounded-full"
+            style={{ background: `linear-gradient(45deg, ${BRAND.indigo}, ${BRAND.azure})` }} />
+          <span className="text-zinc-600">Filled</span>
+          <span className="font-semibold text-zinc-900">({fillPct.toFixed(1)}%)</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-2.5 w-2.5 rounded-full"
+            style={{ background: `linear-gradient(45deg, ${BRAND.danger}, ${BRAND.dangerDark})` }} />
+          <span className="text-zinc-600">Empty</span>
+          <span className="font-semibold text-zinc-900">({emptyPct.toFixed(1)}%)</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Stat card */
+function StatCard({ title, value, icon }: { title: string; value: React.ReactNode; icon?: React.ReactNode }) {
+  return (
+    <div className="col-span-12 sm:col-span-6 lg:col-span-3 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+      <div className="flex items-center justify-between">
+        <div className="text-sm text-zinc-500">{title}</div>
+        <div className="text-zinc-400">{icon}</div>
+      </div>
+      <div className="mt-3 text-2xl font-bold">{value}</div>
+    </div>
+  );
+}
+
+/* Top bar */
+function TopBar() {
+  return (
+    <div className="rounded-3xl border border-zinc-200 bg-white px-4 py-3 shadow-md">
+      <div className="flex items-center justify-between">
+        <div className="flex w-full max-w-[520px] items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm">
+          <Search className="h-4 w-4 text-zinc-400" />
+          <input placeholder="Search..." className="flex-1 text-sm outline-none" />
+        </div>
+        <div className="flex items-center gap-2">
+          <button className="relative rounded-xl border border-zinc-200 bg-white p-2 shadow-sm hover:bg-zinc-50">
+            <Bell className="h-5 w-5 text-zinc-600" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Alert badge style */
+function severityBadge(s: AlertT["severity"]) {
+  if (s === "alert") return "rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-600";
+  return "rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-600";
+}
+
+export default function App() {
+  const [loading, setLoading] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
+  const [imageUrl, setImageUrl] = useState<string>();
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [shelves, setShelves] = useState<Shelf[]>([]);
+  const [alerts, setAlerts] = useState<AlertT[]>([]);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cfg, setCfg] = useState<Config | null>(null);
+  const [savingCfg, setSavingCfg] = useState(false);
+
+  const asStr = (v: any) => (v === null || v === undefined ? "" : String(v));
+
+  // allow partial decimals while typing
+  const setNum = (key: keyof Config, raw: string) => {
+    const s = raw;
+    const n = s.replace(",", ".");
+    const ok = n === "" || /^(\d+(\.\d*)?|\.\d*)$/.test(n);
+    if (ok) setCfg((c) => (c ? { ...c, [key]: s } : c));
+  };
+
+  // numeric normalize on save
+  const toNum = (v: any, fallback: number) => {
+    const s = String(v ?? "").replace(",", ".");
+    const num = parseFloat(s);
+    return Number.isFinite(num) ? num : fallback;
+  };
+
+  /* Alerts API helpers */
+  const applyRetention = (arr: AlertT[]) => {
+    const days = cfg?.retention_days ?? 0;
+    if (!days || days <= 0) return arr;
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    return arr.filter(a => new Date(a.createdAt).getTime() >= cutoff);
+  };
+
+  const listAlerts = async () => {
+    try {
+      const r = await fetch("/api/alerts/");
+      if (!r.ok) return;
+      const data: AlertT[] = await r.json();
+      setAlerts(applyRetention(Array.isArray(data) ? data : []));
+    } catch {}
+  };
+
+  const markAllReadAPI = async () => {
+    try { await fetch("/api/alerts/mark_all", { method: "POST" }); } catch {}
+  };
+  const markOneReadAPI = async (id: string) => {
+    try {
+      await fetch("/api/alerts/mark", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id })
+      });
+    } catch {}
+  };
+  const deleteOneAPI = async (id: string) => {
+    try { await fetch(`/api/alerts/${id}`, { method: "DELETE" }); } catch {}
+  };
+  const clearAllAPI = async () => {
+    try { await fetch("/api/alerts/", { method: "DELETE" }); } catch {}
+  };
+
+  useEffect(() => { listAlerts(); }, []);
+  useEffect(() => { setAlerts(prev => applyRetention(prev)); }, [cfg?.retention_days]);
+
+  const loadCfg = async () => {
+    try {
+      const r = await fetch("/api/settings/");
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data: Config = await r.json();
+      const norm: Config = {
+        ...data,
+        save_alerts: (data as any).save_alerts ?? data.alerts_enabled ?? true,
+        retention_days: typeof (data as any).retention_days === "number" ? (data as any).retention_days : 7,
+        empty_conf: asStr((data as any).empty_conf),
+        product_conf: asStr((data as any).product_conf),
+        shelf_conf: asStr((data as any).shelf_conf),
+        draw_shelf_boxes:
+          (data as any).draw_shelf_boxes ?? (data as any).draw_boxes ?? true,
+        draw_empty_boxes:
+          (data as any).draw_empty_boxes ?? (data as any).draw_boxes ?? true,
+      };
+      setCfg(norm);
+    } catch (e) {
+      console.error("Failed to load settings:", e);
+      alert("Failed to load settings.");
+    }
+  };
+
+  const saveCfg = async () => {
+    if (!cfg) return;
+    setSavingCfg(true);
+    try {
+      const body = {
+        alerts_enabled: cfg.alerts_enabled,
+        save_alerts: !!cfg.save_alerts,
+        retention_days: Number(cfg.retention_days) || 0,
+
+        telegram_chat_id: cfg.telegram_chat_id,
+        warn_empty_pct: cfg.warn_empty_pct,
+        warn_min_products: cfg.warn_min_products,
+        alert_empty_pct: cfg.alert_empty_pct,
+        alert_min_products: cfg.alert_min_products,
+
+        empty_conf:  toNum(cfg.empty_conf,  0.3),
+        product_conf: toNum(cfg.product_conf, 0.25),
+        shelf_conf:   toNum(cfg.shelf_conf,   0.25),
+
+        draw_shelf_boxes: !!cfg.draw_shelf_boxes,
+        draw_empty_boxes: !!cfg.draw_empty_boxes,
+        draw_boxes: !!(cfg.draw_shelf_boxes || cfg.draw_empty_boxes),
+
+        store_name: cfg.store_name,
+        timezone: cfg.timezone,
+      };
+
+      const r = await fetch("/api/settings/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      alert("Settings saved");
+    } catch (e) {
+      console.error(e);
+      alert("Save failed");
+    } finally {
+      setSavingCfg(false);
+    }
+  };
+
+  const stockBars = useMemo(
+    () => shelves.map(s => ({
+      name: s.id,
+      Filled: Math.max(0, 100 - (s.emptyPct ?? 0)),
+      Empty:  Math.max(0, (s.emptyPct ?? 0)),
+    })),
+    [shelves]
+  );
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const analyze = async () => {
+    if (!selectedFile) return;
+    setLoading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", selectedFile);
+      const res = await fetch("/api/analyse/", { method: "POST", body: fd });
+      if (!res.ok) throw new Error("prediction failed");
+      const data = await res.json();
+
+      setImageUrl(data.image_url);
+      setStats(data.stats);
+      setShelves(data.shelves || []);
+
+      const allowSave = cfg?.save_alerts ?? cfg?.alerts_enabled ?? true;
+      if (allowSave && Array.isArray(data.alerts) && data.alerts.length > 0) {
+        setAlerts(prev => applyRetention([...(data.alerts as AlertT[]), ...prev]));
+        setAlertsOpen(true);
+      }
+    } catch (e) {
+      console.error(e);
+      alert("Analyze failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const unreadCount = alerts.filter(a => !a.read).length;
+
+  const markAllRead = () => {
+    setAlerts(prev => prev.map(a => ({ ...a, read: true })));
+    markAllReadAPI();
+  };
+
+  const markOneRead = (id: string) => {
+    setAlerts(prev => prev.map(a => a.id === id ? { ...a, read: true } : a));
+    markOneReadAPI(id);
+  };
+
+  const deleteOne = (id: string) => {
+    setAlerts(prev => prev.filter(a => a.id !== id));
+    deleteOneAPI(id);
+  };
+
+  const clearAll = () => {
+    setAlerts([]);
+    clearAllAPI();
+  };
+
+  return (
+    <div className="min-h-screen text-zinc-800" style={{ background: BRAND.grayBg }}>
+      <div className="mx-auto grid max-w-[1400px] grid-cols-12 items-start gap-5 p-4 md:p-6">
+        {/* Sidebar */}
+        <aside className="col-span-12 self-start md:sticky md:top-6 md:col-span-3 lg:col-span-2">
+          <div className="flex h-[calc(100vh-3rem)] flex-col rounded-3xl border border-zinc-200 bg-white p-4 shadow-md">
+            <div className="mb-6 px-1">
+              <img src="/visshop.avif" alt="visshopAI" className="h-50 w-auto" />
+            </div>
+
+            <nav className="mt-2 space-y-1">
+              <a className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100">
+                <Gauge className="h-4 w-4" /> Dashboard
+              </a>
+
+              <button
+                onClick={() => setAlertsOpen(true)}
+                className="relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100"
+              >
+                <Bell className="h-4 w-4" /> Alerts
+                {unreadCount > 0 && (
+                  <span className="ml-auto inline-flex min-w-[22px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-xs font-semibold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                onClick={() => { setSettingsOpen(true); loadCfg(); }}
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100"
+              >
+                <Settings className="h-4 w-4" /> Settings
+              </button>
+            </nav>
+
+            <div className="mt-auto rounded-2xl bg-zinc-50 p-3 text-xs text-zinc-500">
+              © {new Date().getFullYear()} visshopAI
+            </div>
+          </div>
+        </aside>
+
+        {/* Main */}
+        <main className="col-span-12 space-y-5 md:col-span-9 lg:col-span-10">
+          <TopBar />
+
+          <div className="mb-2">
+            <h1 className="text-2xl font-bold tracking-tight">Welcome to the Dashboard</h1>
+            <p className="text-sm text-zinc-500">Upload a shelf image to analyze stock levels.</p>
+          </div>
+
+          {/* Row 1: Upload + Processed Image */}
+          <div className="grid grid-cols-12 gap-4">
+            {/* Upload */}
+            <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm xl:col-span-4">
+              <div className="mb-3 font-semibold">Upload</div>
+              <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-zinc-300 p-6 text-center">
+                <ImageIcon className="h-9 w-9 opacity-70" />
+                <p className="text-sm font-medium">Select an image then click Analyze</p>
+                <p className="text-xs text-zinc-500">JPG/PNG, clear shelf photo</p>
+                <input
+                  ref={inputRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => inputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm shadow-sm hover:bg-zinc-50"
+                  >
+                    <Upload className="h-4 w-4" /> Choose image
+                  </button>
+                  <button
+                    onClick={analyze}
+                    disabled={!selectedFile || loading}
+                    className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-white disabled:opacity-60"
+                    style={{ background: BRAND.primary }}
+                  >
+                    {loading ? "Analyzing..." : "Analyze"}
+                  </button>
+                </div>
+                <div className="text-xs text-zinc-500">{selectedFile ? selectedFile.name : "No file selected"}</div>
+              </div>
+            </div>
+
+            {/* Processed Image */}
+            <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm xl:col-span-8">
+              <div className="mb-3 font-semibold">Processed Image</div>
+              {imageUrl ? (
+                <img src={imageUrl} alt="Processed" className="h-[360px] w-full rounded-xl bg-zinc-50 object-contain" />
+              ) : (
+                <div className="flex h-[360px] items-center justify-center rounded-xl border border-dashed border-zinc-300 text-sm text-zinc-500">
+                  Processed image will appear here after prediction
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Stat Cards */}
+          <div className="grid grid-cols-12 gap-4">
+            <StatCard title="Total Shelves"   value={numberFmt(stats?.totalShelves)} icon={<Rows3 className="h-4 w-4" />} />
+            <StatCard title="Total Products"  value={numberFmt(stats?.totalProducts)} icon={<Package className="h-4 w-4" />} />
+            <StatCard title="Fill %"          value={percentFmt(stats?.fillPct)} />
+            <StatCard title="Empty %"         value={percentFmt(stats?.emptyPct)} />
+          </div>
+
+          {/* Row 4: Overall Donut */}
+          <OverallDonutBrand
+            fillPct={stats?.fillPct ?? 0}
+            emptyPct={stats?.emptyPct ?? 0}
+            title="Shelf Fill Rate"
+            subtitle="Overall image (Filled vs Empty)"
+          />
+
+          {/* Row 3: Stock Level per Shelf */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 font-semibold">Stock Level Status (per Shelf)</div>
+            <div className="h-[300px]">
+              {shelves.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-sm text-zinc-500">
+                  No data yet — analyze an image to see shelves.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={stockBars}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="name" />
+                    <YAxis unit="%" />
+                    <BarTooltip />
+                    <Bar dataKey="Filled" stackId="a" fill={BRAND.azure} />
+                    <Bar dataKey="Empty"  stackId="a" fill={BRAND.danger} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+
+          {/* Row 5: Table */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 font-semibold">Shelf Details</div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-zinc-200 bg-zinc-50">
+                    <th className="px-3 py-2 text-left font-semibold">Shelf ID</th>
+                    <th className="px-3 py-2 text-left font-semibold">Total Products</th>
+                    <th className="px-3 py-2 text-left font-semibold">Empty %</th>
+                    <th className="px-3 py-2 text-left font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shelves.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-3 py-6 text-center text-zinc-500">
+                        No data yet — analyze an image to start.
+                      </td>
+                    </tr>
+                  )}
+                  {shelves.map((s) => (
+                    <tr key={s.id} className="border-b border-zinc-100 last:border-0">
+                      <td className="px-3 py-2 font-medium">{s.id}</td>
+                      <td className="px-3 py-2">{numberFmt(s.totalProducts)}</td>
+                      <td className="px-3 py-2">{percentFmt(s.emptyPct)}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={
+                            s.status === "Alert"
+                              ? "rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-600"
+                              : s.status === "Warning"
+                              ? "rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-600"
+                              : "rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-600"
+                          }
+                        >
+                          {s.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      {/* Alerts panel */}
+      {alertsOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <div className="flex-1 bg-black/40" onClick={() => setAlertsOpen(false)} />
+          <div className="h-full w-[420px] overflow-y-auto border-l border-zinc-200 bg-white p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-lg font-semibold">Alerts</div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={markAllRead}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"
+                >
+                  <CheckCircle2 className="h-4 w-4" /> Mark all read
+                </button>
+                <button
+                  onClick={clearAll}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs text-rose-600"
+                >
+                  <Trash2 className="h-4 w-4" /> Clear all
+                </button>
+                <button onClick={() => setAlertsOpen(false)} className="rounded-lg border px-2 py-1 text-sm">
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {alerts.length === 0 && <p className="text-sm text-zinc-500">No alerts yet.</p>}
+
+              {alerts.map((a) => (
+                <div
+                  key={a.id}
+                  className={`rounded-xl border p-3 ${a.read ? "opacity-90" : "border-zinc-300"} bg-white`}
+                >
+                  <div className="mb-1 flex items-center justify-between">
+                    <div className="font-medium">Shelf {a.shelfId}</div>
+                    <div className="text-xs text-zinc-500">{new Date(a.createdAt).toLocaleString()}</div>
+                  </div>
+
+                  <div className="flex items-start gap-2 text-sm">
+                    <AlertTriangle className={`mt-0.5 h-4 w-4 ${a.severity === "alert" ? "text-rose-600" : "text-amber-600"}`} />
+                    <div className="flex-1">
+                      <div className="mb-1">{a.message}</div>
+                      <div className="text-xs text-zinc-500">
+                        empty {a.emptyPct?.toFixed?.(1) ?? a.emptyPct}% • gaps {a.gaps} • products {a.products}
+                        {a.sentToTelegram ? " • sent to Telegram" : ""}
+                      </div>
+                      {a.imageUrl && (
+                        <a href={a.imageUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block">
+                          <img
+                            src={a.imageUrl}
+                            alt="Processed"
+                            className="h-28 w-full rounded-lg border object-cover"
+                          />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between">
+                    <div className="text-xs">
+                      <span className={severityBadge(a.severity)}>{a.severity}</span>
+                    </div>
+                    <div className="flex items-center gap-1 text-xs">
+                      {!a.read && (
+                        <button
+                          onClick={() => markOneRead(a.id)}
+                          className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-zinc-50"
+                        >
+                          <Check className="h-3.5 w-3.5" /> Mark read
+                        </button>
+                      )}
+                      <button
+                        onClick={() => deleteOne(a.id)}
+                        className="inline-flex items-center gap-1 rounded border px-2 py-1 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settings panel */}
+      {settingsOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <div className="flex-1 bg-black/40" onClick={() => setSettingsOpen(false)} />
+          <div className="h-full w-[460px] overflow-y-auto border-l border-zinc-200 bg-white p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-lg font-semibold">Settings</div>
+              <button onClick={() => setSettingsOpen(false)} className="rounded-lg border px-2 py-1 text-sm">Close</button>
+            </div>
+
+            {!cfg ? (
+              <div className="text-sm text-zinc-500">Loading…</div>
+            ) : (
+              <div className="space-y-6">
+                {/* Alerts */}
+                <section className="rounded-2xl border p-3">
+                  <div className="mb-2 font-medium">Alerts</div>
+
+                  <label className="mb-2 flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={!!(cfg.save_alerts ?? cfg.alerts_enabled)}
+                      onChange={e => setCfg({ ...cfg!, save_alerts: e.target.checked })}
+                    />
+                    Save alerts to dashboard
+                  </label>
+
+                  <label className="mb-2 mt-1 flex items-center gap-2 opacity-80">
+                    <input
+                      type="checkbox"
+                      checked={cfg.alerts_enabled}
+                      onChange={e => setCfg({ ...cfg!, alerts_enabled: e.target.checked })}
+                    />
+                    Enable alerts (legacy)
+                  </label>
+
+                  <div className="mt-2 grid grid-cols-2 gap-3">
+                    <div className="col-span-2">
+                      <div className="text-xs text-zinc-500 mb-1">Retention days</div>
+                      <input
+                        type="number" min={0}
+                        className="w-full rounded border px-3 py-2"
+                        value={Number(cfg.retention_days ?? 0)}
+                        onChange={e => setCfg({ ...cfg!, retention_days: Number(e.target.value) })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="text-xs text-zinc-500 mb-1">Warning empty %</div>
+                      <input
+                        type="number" step="0.1" className="w-full rounded border px-3 py-2"
+                        value={cfg.warn_empty_pct}
+                        onChange={e => setCfg({ ...cfg!, warn_empty_pct: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div>
+                      <div className="text-xs text-zinc-500 mb-1">Warning min products</div>
+                      <input
+                        type="number" className="w-full rounded border px-3 py-2"
+                        value={cfg.warn_min_products}
+                        onChange={e => setCfg({ ...cfg!, warn_min_products: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div>
+                      <div className="text-xs text-zinc-500 mb-1">Alert empty %</div>
+                      <input
+                        type="number" step="0.1" className="w-full rounded border px-3 py-2"
+                        value={cfg.alert_empty_pct}
+                        onChange={e => setCfg({ ...cfg!, alert_empty_pct: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div>
+                      <div className="text-xs text-zinc-500 mb-1">Alert min products</div>
+                      <input
+                        type="number" className="w-full rounded border px-3 py-2"
+                        value={cfg.alert_min_products}
+                        onChange={e => setCfg({ ...cfg!, alert_min_products: Number(e.target.value) })}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                {/* Detection */}
+                <section className="rounded-2xl border p-3">
+                  <div className="mb-2 font-medium">Detection</div>
+
+                  <div className="mb-3">
+                    <div className="text-xs text-zinc-500 mb-1">Empty confidence</div>
+                    <input
+                      type="text" inputMode="decimal"
+                      className="w-full rounded border px-3 py-2"
+                      value={asStr(cfg.empty_conf)}
+                      onChange={(e) => setNum("empty_conf", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="mb-3">
+                    <div className="text-xs text-zinc-500 mb-1">Product confidence</div>
+                    <input
+                      type="text" inputMode="decimal"
+                      className="w-full rounded border px-3 py-2"
+                      value={asStr(cfg.product_conf)}
+                      onChange={(e) => setNum("product_conf", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="mb-3">
+                    <div className="text-xs text-zinc-500 mb-1">Shelf confidence</div>
+                    <input
+                      type="text" inputMode="decimal"
+                      className="w-full rounded border px-3 py-2"
+                      value={asStr(cfg.shelf_conf)}
+                      onChange={(e) => setNum("shelf_conf", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-1 gap-2">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={!!cfg.draw_shelf_boxes}
+                        onChange={e => setCfg({ ...cfg!, draw_shelf_boxes: e.target.checked })}
+                      />
+                      Draw shelf boxes
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={!!cfg.draw_empty_boxes}
+                        onChange={e => setCfg({ ...cfg!, draw_empty_boxes: e.target.checked })}
+                      />
+                      Draw empty-space boxes
+                    </label>
+                  </div>
+                </section>
+
+                {/* General */}
+                <section className="rounded-2xl border p-3">
+                  <div className="mb-2 font-medium">General</div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="text-xs text-zinc-500 mb-1">Store / Project name</div>
+                      <input
+                        className="w-full rounded border px-3 py-2"
+                        value={cfg.store_name}
+                        onChange={e => setCfg({ ...cfg!, store_name: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <div className="text-xs text-zinc-500 mb-1">Timezone</div>
+                      <input
+                        className="w-full rounded border px-3 py-2"
+                        value={cfg.timezone}
+                        onChange={e => setCfg({ ...cfg!, timezone: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <div className="flex justify-end">
+                  <button
+                    onClick={saveCfg}
+                    disabled={savingCfg}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-white disabled:opacity-60"
+                  >
+                    {savingCfg ? "Saving…" : "Save"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
