@@ -49,6 +49,7 @@ def site_config_view(request):
             # Alerts
             "alerts_enabled": cfg.alerts_enabled,
             "telegram_chat_id": cfg.telegram_chat_id or "",
+            "manager_id": getattr(cfg, "manager_id", "") or "",
 
             # Thresholds (floats for percentages)
             "warn_empty_pct": cfg.warn_empty_pct,
@@ -82,6 +83,7 @@ def site_config_view(request):
         # Alerts
         cfg.alerts_enabled   = _bool(data.get("alerts_enabled"), cfg.alerts_enabled)
         cfg.telegram_chat_id = data.get("telegram_chat_id", cfg.telegram_chat_id or "")
+        cfg.manager_id = data.get("manager_id", getattr(cfg, "manager_id", "") or "")
 
         # Thresholds (floats for pct + ints for counts)
         cfg.warn_empty_pct     = _num(data.get("warn_empty_pct"), cfg.warn_empty_pct)
@@ -114,6 +116,7 @@ def site_config_view(request):
             "config": {
                 "alerts_enabled": cfg.alerts_enabled,
                 "telegram_chat_id": cfg.telegram_chat_id or "",
+                "manager_id": getattr(cfg, "manager_id", "") or "",
                 "warn_empty_pct": cfg.warn_empty_pct,
                 "warn_min_products": cfg.warn_min_products,
                 "alert_empty_pct": cfg.alert_empty_pct,

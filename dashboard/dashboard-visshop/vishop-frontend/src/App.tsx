@@ -3,7 +3,7 @@ import {
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip,
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as BarTooltip
 } from "recharts";
-import { AlertTriangle, Bell, Gauge, Image as ImageIcon, Package, Rows3, Settings, Upload, Search, CheckCircle2, Trash2, Check, X } from "lucide-react";
+import { AlertTriangle, Bell, Gauge, Image as ImageIcon, Package, Rows3, Settings, Upload, Search, CheckCircle2, Trash2, Check, Video, Camera, Link2 } from "lucide-react";
 
 /* Brand palette */
 const BRAND = {
@@ -43,6 +43,7 @@ type Config = {
   retention_days?: number;
 
   telegram_chat_id: string;
+  manager_id: string;
   warn_empty_pct: number;
   warn_min_products: number;
   alert_empty_pct: number;
@@ -169,11 +170,11 @@ function TopBar() {
     <div className="rounded-3xl border border-zinc-200 bg-white px-4 py-3 shadow-md">
       <div className="flex items-center justify-between">
         <div className="flex w-full max-w-[520px] items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm">
-          <Search className="h-4 w-4 text-zinc-400" />
-          <input placeholder="Search..." className="flex-1 text-sm outline-none" />
+          <Search className="h-4 w-4 text-zinc-400" aria-hidden="true" />
+          <input aria-label="Search dashboard" placeholder="Search..." className="flex-1 text-sm outline-none placeholder:text-zinc-400" />
         </div>
-        <div className="flex items-center gap-2">
-          <button className="relative rounded-xl border border-zinc-200 bg-white p-2 shadow-sm hover:bg-zinc-50">
+          <div className="flex items-center gap-2">
+          <button aria-label="Notifications" className="relative rounded-xl border border-zinc-200 bg-white p-2 shadow-sm hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-indigo-200">
             <Bell className="h-5 w-5 text-zinc-600" />
           </button>
         </div>
@@ -191,6 +192,10 @@ function severityBadge(s: AlertT["severity"]) {
 export default function App() {
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [sourceType, setSourceType] = useState<"image" | "video" | "camera">("image");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [liveMode, setLiveMode] = useState(false);
+  const liveTimerRef = useRef<number | null>(null);
 
   const [imageUrl, setImageUrl] = useState<string>();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -267,6 +272,7 @@ export default function App() {
         ...data,
         save_alerts: (data as any).save_alerts ?? data.alerts_enabled ?? true,
         retention_days: typeof (data as any).retention_days === "number" ? (data as any).retention_days : 7,
+        manager_id: (data as any).manager_id ?? "",
         empty_conf: asStr((data as any).empty_conf),
         product_conf: asStr((data as any).product_conf),
         shelf_conf: asStr((data as any).shelf_conf),
@@ -292,6 +298,7 @@ export default function App() {
         retention_days: Number(cfg.retention_days) || 0,
 
         telegram_chat_id: cfg.telegram_chat_id,
+        manager_id: cfg.manager_id,
         warn_empty_pct: cfg.warn_empty_pct,
         warn_min_products: cfg.warn_min_products,
         alert_empty_pct: cfg.alert_empty_pct,
@@ -335,14 +342,75 @@ export default function App() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    if (sourceType === "image") {
+      setLiveMode(false);
+    }
+  }, [sourceType]);
+
+  useEffect(() => {
+    if (!liveMode || sourceType === "image") {
+      if (liveTimerRef.current) {
+        window.clearInterval(liveTimerRef.current);
+        liveTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (!sourceUrl.trim()) {
+      return;
+    }
+
+    void analyze();
+    liveTimerRef.current = window.setInterval(() => {
+      void analyze();
+    }, 2500);
+
+    return () => {
+      if (liveTimerRef.current) {
+        window.clearInterval(liveTimerRef.current);
+        liveTimerRef.current = null;
+      }
+    };
+  }, [liveMode, sourceType, sourceUrl]);
+
   const analyze = async () => {
-    if (!selectedFile) return;
+    if (loading) return;
+
+    const isImageSource = sourceType === "image";
+    const hasFile = !!selectedFile;
+    const hasUrl = !!sourceUrl.trim();
+
+    if (isImageSource && !hasFile) {
+      alert("Please choose an image file first.");
+      return;
+    }
+
+    if ((sourceType === "video" || sourceType === "camera") && !hasUrl) {
+      alert("Please enter a video or camera URL.");
+      return;
+    }
+
     setLoading(true);
     try {
       const fd = new FormData();
-      fd.append("file", selectedFile);
-      const res = await fetch("/api/analyse/", { method: "POST", body: fd });
-      if (!res.ok) throw new Error("prediction failed");
+      fd.append("source_type", sourceType);
+
+      if (isImageSource && selectedFile) {
+        fd.append("file", selectedFile);
+      } else {
+        fd.append("source_url", sourceUrl.trim());
+      }
+
+      const endpoint = liveMode && (sourceType === "video" || sourceType === "camera")
+        ? "/api/analyse/live/"
+        : "/api/analyse/";
+
+      const res = await fetch(endpoint, { method: "POST", body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "prediction failed");
+      }
       const data = await res.json();
 
       setImageUrl(data.image_url);
@@ -356,7 +424,7 @@ export default function App() {
       }
     } catch (e) {
       console.error(e);
-      alert("Analyze failed");
+      alert(e instanceof Error ? e.message : "Analyze failed");
     } finally {
       setLoading(false);
     }
@@ -415,7 +483,7 @@ export default function App() {
                 onClick={() => { setSettingsOpen(true); loadCfg(); }}
                 className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100"
               >
-                <Settings className="h-4 w-4" /> Settings
+                <Settings className="h-4 w-4" /> Configuration
               </button>
             </nav>
 
@@ -431,42 +499,102 @@ export default function App() {
 
           <div className="mb-2">
             <h1 className="text-2xl font-bold tracking-tight">Welcome to the Dashboard</h1>
-            <p className="text-sm text-zinc-500">Upload a shelf image to analyze stock levels.</p>
+            <p className="text-sm text-zinc-500">Analyze shelf stock from a local image, a video URL, or a camera stream URL.</p>
           </div>
 
           {/* Row 1: Upload + Processed Image */}
           <div className="grid grid-cols-12 gap-4">
-            {/* Upload */}
+            {/* Source selector */}
             <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm xl:col-span-4">
-              <div className="mb-3 font-semibold">Upload</div>
-              <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-zinc-300 p-6 text-center">
-                <ImageIcon className="h-9 w-9 opacity-70" />
-                <p className="text-sm font-medium">Select an image then click Analyze</p>
-                <p className="text-xs text-zinc-500">JPG/PNG, clear shelf photo</p>
-                <input
-                  ref={inputRef}
-                  type="file"
-                  accept="image/*"
-                  hidden
-                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                />
-                <div className="flex items-center gap-2">
+              <div className="mb-3 font-semibold">Input Source</div>
+              <div className="flex min-h-[180px] flex-col gap-3 rounded-2xl border-2 border-dashed border-zinc-300 p-6">
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { key: "image", label: "Image", icon: ImageIcon },
+                    { key: "video", label: "Video URL", icon: Video },
+                    { key: "camera", label: "Camera URL", icon: Camera },
+                  ].map(({ key, label, icon: Icon }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setSourceType(key as "image" | "video" | "camera")}
+                      className={`flex flex-col items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-medium transition ${
+                        sourceType === key
+                          ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {sourceType === "image" ? (
+                  <>
+                    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-center">
+                      <ImageIcon className="h-9 w-9 opacity-70" />
+                      <p className="text-sm font-medium">Select an image then click Analyze</p>
+                      <p className="text-xs text-zinc-500">JPG/PNG, clear shelf photo</p>
+                    </div>
+                    <input
+                      ref={inputRef}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => inputRef.current?.click()}
+                        aria-label="Choose image file"
+                        className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm shadow-sm hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                      >
+                        <Upload className="h-4 w-4" /> Choose image
+                      </button>
+                    </div>
+                    <div className="text-xs text-zinc-500">{selectedFile ? selectedFile.name : "No file selected"}</div>
+                  </>
+                ) : (
+                  <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                    <div className="flex items-center gap-2 text-sm font-medium text-zinc-700">
+                      <Link2 className="h-4 w-4" />
+                      {sourceType === "video" ? "Video URL" : "Camera stream URL"}
+                    </div>
+                    <input
+                      type="url"
+                      value={sourceUrl}
+                      onChange={(e) => setSourceUrl(e.target.value)}
+                      placeholder={sourceType === "video" ? "https://example.com/video.mp4" : "http://192.168.1.10:8080/video"}
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400"
+                    />
+                    <div className="text-xs text-zinc-500">
+                      {sourceType === "video"
+                        ? "Use a local test URL or remote stream URL and the model will sample a frame for analysis."
+                        : "The system will read the first available frame from the camera HTTP stream."}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs text-zinc-600">
+                    <input
+                      type="checkbox"
+                      checked={liveMode}
+                      onChange={(e) => setLiveMode(e.target.checked)}
+                      disabled={sourceType === "image"}
+                    />
+                    Live stream mode
+                  </label>
                   <button
-                    onClick={() => inputRef.current?.click()}
-                    className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm shadow-sm hover:bg-zinc-50"
+                    onClick={() => void analyze()}
+                    aria-disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
+                    disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm text-white disabled:opacity-60 bg-gradient-to-r from-indigo-600 to-blue-500 shadow-sm hover:from-indigo-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-indigo-300"
                   >
-                    <Upload className="h-4 w-4" /> Choose image
-                  </button>
-                  <button
-                    onClick={analyze}
-                    disabled={!selectedFile || loading}
-                    className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-white disabled:opacity-60"
-                    style={{ background: BRAND.primary }}
-                  >
-                    {loading ? "Analyzing..." : "Analyze"}
+                    {loading ? "Analyzing..." : liveMode && (sourceType === "video" || sourceType === "camera") ? "Analyze stream" : "Analyze"}
                   </button>
                 </div>
-                <div className="text-xs text-zinc-500">{selectedFile ? selectedFile.name : "No file selected"}</div>
               </div>
             </div>
 
@@ -526,7 +654,7 @@ export default function App() {
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
             <div className="mb-3 font-semibold">Shelf Details</div>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-sm">
+              <table className="w-full border-collapse text-sm" role="table">
                 <thead>
                   <tr className="border-b border-zinc-200 bg-zinc-50">
                     <th className="px-3 py-2 text-left font-semibold">Shelf ID</th>
@@ -663,7 +791,7 @@ export default function App() {
           <div className="flex-1 bg-black/40" onClick={() => setSettingsOpen(false)} />
           <div className="h-full w-[460px] overflow-y-auto border-l border-zinc-200 bg-white p-5">
             <div className="mb-3 flex items-center justify-between">
-              <div className="text-lg font-semibold">Settings</div>
+              <div className="text-lg font-semibold">Configuration</div>
               <button onClick={() => setSettingsOpen(false)} className="rounded-lg border px-2 py-1 text-sm">Close</button>
             </div>
 
@@ -692,6 +820,30 @@ export default function App() {
                     />
                     Enable alerts (legacy)
                   </label>
+
+                  <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                    <div className="mb-2 text-sm font-medium">Notifications</div>
+                    <div className="space-y-3">
+                      <div>
+                        <div className="text-xs text-zinc-500 mb-1">Manager Telegram ID</div>
+                        <input
+                          className="w-full rounded border px-3 py-2"
+                          value={cfg.manager_id ?? ""}
+                          onChange={e => setCfg({ ...cfg!, manager_id: e.target.value })}
+                          placeholder="123456789"
+                        />
+                      </div>
+                      <div>
+                        <div className="text-xs text-zinc-500 mb-1">Telegram chat ID</div>
+                        <input
+                          className="w-full rounded border px-3 py-2"
+                          value={cfg.telegram_chat_id ?? ""}
+                          onChange={e => setCfg({ ...cfg!, telegram_chat_id: e.target.value })}
+                          placeholder="-1001234567890"
+                        />
+                      </div>
+                    </div>
+                  </div>
 
                   <div className="mt-2 grid grid-cols-2 gap-3">
                     <div className="col-span-2">

@@ -13,6 +13,7 @@ class SiteConfig(models.Model):
     # Alert settings
     alerts_enabled = models.BooleanField(default=True)
     telegram_chat_id = models.CharField(max_length=32, blank=True)
+    manager_id = models.CharField(max_length=64, blank=True, default="")
 
     # Thresholds (warning vs. alert)
     warn_empty_pct = models.FloatField(default=30.0)
