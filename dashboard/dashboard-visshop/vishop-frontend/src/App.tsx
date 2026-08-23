@@ -22,6 +22,10 @@ const BRAND = {
 /* Types */
 type Stats  = { totalShelves: number; totalProducts: number; fillPct: number; emptyPct: number };
 type Shelf  = { id: string; totalProducts: number; emptyPct: number; status: "OK"|"Warning"|"Alert"; isFilled?: boolean };
+type DetectionBox = { x1: number; y1: number; x2: number; y2: number };
+type Detections = { shelves: DetectionBox[]; products: DetectionBox[]; emptySpaces: DetectionBox[] };
+type AnalysisStatus = "ready" | "running" | "paused" | "completed" | "error";
+type AnalysisEvent = { time: number; hasEmptySpace: boolean; emptyPct: number };
 
 type AlertT = {
   id: string;
@@ -164,6 +168,56 @@ function StatCard({ title, value, icon }: { title: string; value: React.ReactNod
   );
 }
 
+/* Dashboard Overview Panel */
+function DashboardOverview({ alerts, shelves, stats }: { alerts: AlertT[]; shelves: Shelf[]; stats: Stats | null }) {
+  const todayAlerts = alerts.filter(a => {
+    const alertDate = new Date(a.createdAt);
+    const today = new Date();
+    return alertDate.toDateString() === today.toDateString();
+  }).length;
+  
+  const problematicShelves = shelves.filter(s => s.status !== "OK").length;
+  const avgFillRate = stats?.fillPct ?? 0;
+  
+  const healthColor = avgFillRate >= 80 ? "text-emerald-600" : avgFillRate >= 60 ? "text-amber-600" : "text-rose-600";
+  const healthBg = avgFillRate >= 80 ? "bg-emerald-50" : avgFillRate >= 60 ? "bg-amber-50" : "bg-rose-50";
+  
+  return (
+    <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+      <div className="mb-4 flex items-center justify-between">
+        <div className="text-lg font-semibold">Dashboard Overview</div>
+        <div className="text-xs text-zinc-500">Last 24 hours</div>
+      </div>
+      
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <div className="rounded-xl bg-zinc-50 p-4">
+          <div className="text-xs text-zinc-500">Today's Alerts</div>
+          <div className="mt-1 text-2xl font-bold text-zinc-900">{todayAlerts}</div>
+          <div className="mt-1 text-xs text-zinc-400">Total alerts today</div>
+        </div>
+        
+        <div className="rounded-xl bg-zinc-50 p-4">
+          <div className="text-xs text-zinc-500">Problematic Shelves</div>
+          <div className="mt-1 text-2xl font-bold text-zinc-900">{problematicShelves}/{shelves.length}</div>
+          <div className="mt-1 text-xs text-zinc-400">Shelves needing attention</div>
+        </div>
+        
+        <div className={`rounded-xl ${healthBg} p-4`}>
+          <div className="text-xs text-zinc-500">Average Fill Rate</div>
+          <div className={`mt-1 text-2xl font-bold ${healthColor}`}>{avgFillRate.toFixed(1)}%</div>
+          <div className="mt-1 text-xs text-zinc-400">Overall shelf health</div>
+        </div>
+        
+        <div className="rounded-xl bg-zinc-50 p-4">
+          <div className="text-xs text-zinc-500">Total Products</div>
+          <div className="mt-1 text-2xl font-bold text-zinc-900">{stats?.totalProducts ?? 0}</div>
+          <div className="mt-1 text-xs text-zinc-400">Products detected</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* Top bar */
 function TopBar() {
   return (
@@ -192,12 +246,23 @@ function severityBadge(s: AlertT["severity"]) {
 export default function App() {
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedVideoFile, setSelectedVideoFile] = useState<File | null>(null);
   const [sourceType, setSourceType] = useState<"image" | "video" | "camera">("image");
   const [sourceUrl, setSourceUrl] = useState("");
   const [liveMode, setLiveMode] = useState(false);
   const liveTimerRef = useRef<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>();
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [analysisEvents, setAnalysisEvents] = useState<AnalysisEvent[]>([]);
+  const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("ready");
+  const [analyzedFrames, setAnalyzedFrames] = useState(0);
+  const [lastAnalyzedAt, setLastAnalyzedAt] = useState<string>();
 
   const [imageUrl, setImageUrl] = useState<string>();
+  const [detections, setDetections] = useState<Detections>({ shelves: [], products: [], emptySpaces: [] });
   const [stats, setStats] = useState<Stats | null>(null);
   const [shelves, setShelves] = useState<Shelf[]>([]);
   const [alerts, setAlerts] = useState<AlertT[]>([]);
@@ -349,7 +414,72 @@ export default function App() {
   }, [sourceType]);
 
   useEffect(() => {
-    if (!liveMode || sourceType === "image") {
+    if (!selectedVideoFile) {
+      setVideoPreviewUrl(undefined);
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(selectedVideoFile);
+    setVideoPreviewUrl(objectUrl);
+    setAnalysisEvents([]);
+    setVideoDuration(0);
+    setAnalyzedFrames(0);
+    setAnalysisStatus("ready");
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [selectedVideoFile]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || !videoPreviewUrl) return;
+
+    const draw = () => {
+      if (!video.videoWidth || !video.videoHeight) return;
+      const rect = video.getBoundingClientRect();
+      const pixelRatio = window.devicePixelRatio || 1;
+      canvas.width = Math.round(rect.width * pixelRatio);
+      canvas.height = Math.round(rect.height * pixelRatio);
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      context.clearRect(0, 0, rect.width, rect.height);
+
+      const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+      const offsetX = (rect.width - video.videoWidth * scale) / 2;
+      const offsetY = (rect.height - video.videoHeight * scale) / 2;
+      const drawBoxes = (boxes: DetectionBox[], color: string, label: string) => {
+        context.strokeStyle = color;
+        context.fillStyle = color;
+        context.lineWidth = 3;
+        context.font = "600 12px sans-serif";
+        boxes.forEach(({ x1, y1, x2, y2 }) => {
+          const left = offsetX + x1 * scale;
+          const top = offsetY + y1 * scale;
+          const width = (x2 - x1) * scale;
+          const height = (y2 - y1) * scale;
+          context.strokeRect(left, top, width, height);
+          const textWidth = context.measureText(label).width + 10;
+          context.fillRect(left, Math.max(offsetY, top - 20), textWidth, 20);
+          context.fillStyle = "white";
+          context.fillText(label, left + 5, Math.max(offsetY + 14, top - 6));
+          context.fillStyle = color;
+        });
+      };
+
+      drawBoxes(detections.emptySpaces, "#dc2626", "Empty space");
+    };
+
+    video.addEventListener("loadedmetadata", draw);
+    window.addEventListener("resize", draw);
+    draw();
+    return () => {
+      video.removeEventListener("loadedmetadata", draw);
+      window.removeEventListener("resize", draw);
+    };
+  }, [detections, videoPreviewUrl]);
+
+  useEffect(() => {
+    if (!liveMode || sourceType === "image" || (sourceType === "video" && videoPreviewUrl && !videoPlaying)) {
       if (liveTimerRef.current) {
         window.clearInterval(liveTimerRef.current);
         liveTimerRef.current = null;
@@ -357,14 +487,14 @@ export default function App() {
       return;
     }
 
-    if (!sourceUrl.trim()) {
+    if (!sourceUrl.trim() && !selectedVideoFile) {
       return;
     }
 
     void analyze();
     liveTimerRef.current = window.setInterval(() => {
       void analyze();
-    }, 2500);
+    }, 3000);
 
     return () => {
       if (liveTimerRef.current) {
@@ -372,32 +502,42 @@ export default function App() {
         liveTimerRef.current = null;
       }
     };
-  }, [liveMode, sourceType, sourceUrl]);
+  }, [liveMode, sourceType, sourceUrl, selectedVideoFile, videoPreviewUrl, videoPlaying]);
 
-  const analyze = async () => {
+  const analyze = async (completeVideo = false) => {
     if (loading) return;
+    if (!completeVideo && sourceType === "video" && videoRef.current?.ended) return;
 
     const isImageSource = sourceType === "image";
     const hasFile = !!selectedFile;
     const hasUrl = !!sourceUrl.trim();
+    const hasVideoSource = sourceType === "video" ? hasUrl || !!selectedVideoFile : hasUrl;
 
     if (isImageSource && !hasFile) {
       alert("Please choose an image file first.");
       return;
     }
 
-    if ((sourceType === "video" || sourceType === "camera") && !hasUrl) {
+    if ((sourceType === "video" || sourceType === "camera") && !hasVideoSource) {
       alert("Please enter a video or camera URL.");
       return;
     }
 
     setLoading(true);
+    setAnalysisStatus("running");
     try {
       const fd = new FormData();
       fd.append("source_type", sourceType);
+      if (liveMode) fd.append("max_frames", "1");
+      if (completeVideo) fd.append("complete_video", "1");
+      if (liveMode && videoRef.current && Number.isFinite(videoRef.current.currentTime)) {
+        fd.append("timestamp_ms", String(Math.round(videoRef.current.currentTime * 1000)));
+      }
 
       if (isImageSource && selectedFile) {
         fd.append("file", selectedFile);
+      } else if (sourceType === "video" && selectedVideoFile) {
+        fd.append("file", selectedVideoFile);
       } else {
         fd.append("source_url", sourceUrl.trim());
       }
@@ -414,8 +554,22 @@ export default function App() {
       const data = await res.json();
 
       setImageUrl(data.image_url);
+      setDetections(data.detections || { shelves: [], products: [], emptySpaces: [] });
       setStats(data.stats);
       setShelves(data.shelves || []);
+      setAnalyzedFrames(data.frames_analyzed ?? 1);
+      setLastAnalyzedAt(new Date().toLocaleTimeString());
+      if (liveMode && sourceType === "video" && videoRef.current) {
+        setAnalysisEvents(previous => [
+          ...previous,
+          {
+            time: videoRef.current?.currentTime ?? 0,
+            hasEmptySpace: (data.detections?.emptySpaces?.length ?? 0) > 0,
+            emptyPct: data.stats?.emptyPct ?? 0,
+          },
+        ].slice(-100));
+      }
+      if (!liveMode || completeVideo) setAnalysisStatus("completed");
 
       const allowSave = cfg?.save_alerts ?? cfg?.alerts_enabled ?? true;
       if (allowSave && Array.isArray(data.alerts) && data.alerts.length > 0) {
@@ -424,6 +578,7 @@ export default function App() {
       }
     } catch (e) {
       console.error(e);
+      setAnalysisStatus("error");
       alert(e instanceof Error ? e.message : "Analyze failed");
     } finally {
       setLoading(false);
@@ -431,6 +586,21 @@ export default function App() {
   };
 
   const unreadCount = alerts.filter(a => !a.read).length;
+
+  const statusLabel: Record<AnalysisStatus, string> = {
+    ready: "Ready",
+    running: "Analyzing",
+    paused: "Paused",
+    completed: "Completed",
+    error: "Error",
+  };
+  const statusClass: Record<AnalysisStatus, string> = {
+    ready: "bg-zinc-100 text-zinc-600",
+    running: "bg-blue-100 text-blue-700",
+    paused: "bg-amber-100 text-amber-700",
+    completed: "bg-emerald-100 text-emerald-700",
+    error: "bg-rose-100 text-rose-700",
+  };
 
   const markAllRead = () => {
     setAlerts(prev => prev.map(a => ({ ...a, read: true })));
@@ -497,9 +667,19 @@ export default function App() {
         <main className="col-span-12 space-y-5 md:col-span-9 lg:col-span-10">
           <TopBar />
 
+          <DashboardOverview alerts={alerts} shelves={shelves} stats={stats} />
+
           <div className="mb-2">
             <h1 className="text-2xl font-bold tracking-tight">Welcome to the Dashboard</h1>
             <p className="text-sm text-zinc-500">Analyze shelf stock from a local image, a video URL, or a camera stream URL.</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm">
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusClass[analysisStatus]}`}>
+              {statusLabel[analysisStatus]}
+            </span>
+            <span className="text-sm text-zinc-600">Frames analyzed: <strong>{analyzedFrames}</strong></span>
+            {lastAnalyzedAt && <span className="text-sm text-zinc-500">Last update: {lastAnalyzedAt}</span>}
           </div>
 
           {/* Row 1: Upload + Processed Image */}
@@ -561,16 +741,27 @@ export default function App() {
                       <Link2 className="h-4 w-4" />
                       {sourceType === "video" ? "Video URL" : "Camera stream URL"}
                     </div>
+                    {sourceType === "video" && (
+                      <>
+                        <input
+                          type="file"
+                          accept="video/*"
+                          onChange={(e) => setSelectedVideoFile(e.target.files?.[0] ?? null)}
+                          className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400"
+                        />
+                        <div className="text-xs text-zinc-500">{selectedVideoFile ? selectedVideoFile.name : "No local video selected"}</div>
+                      </>
+                    )}
                     <input
                       type="url"
                       value={sourceUrl}
                       onChange={(e) => setSourceUrl(e.target.value)}
-                      placeholder={sourceType === "video" ? "https://example.com/video.mp4" : "http://192.168.1.10:8080/video"}
+                      placeholder={sourceType === "video" ? "https://example.com/video.mp4 (optional)" : "http://192.168.1.10:8080/video"}
                       className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400"
                     />
                     <div className="text-xs text-zinc-500">
                       {sourceType === "video"
-                        ? "Use a local test URL or remote stream URL and the model will sample a frame for analysis."
+                        ? "Select a local video or enter a remote URL; the model will sample frames for analysis."
                         : "The system will read the first available frame from the camera HTTP stream."}
                     </div>
                   </div>
@@ -589,7 +780,7 @@ export default function App() {
                   <button
                     onClick={() => void analyze()}
                     aria-disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
-                    disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
+                    disabled={loading || (sourceType === "image" ? !selectedFile : sourceType === "video" ? !(sourceUrl.trim() || selectedVideoFile) : !sourceUrl.trim())}
                     className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm text-white disabled:opacity-60 bg-gradient-to-r from-indigo-600 to-blue-500 shadow-sm hover:from-indigo-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-indigo-300"
                   >
                     {loading ? "Analyzing..." : liveMode && (sourceType === "video" || sourceType === "camera") ? "Analyze stream" : "Analyze"}
@@ -600,14 +791,70 @@ export default function App() {
 
             {/* Processed Image */}
             <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm xl:col-span-8">
-              <div className="mb-3 font-semibold">Processed Image</div>
-              {imageUrl ? (
-                <img src={imageUrl} alt="Processed" className="h-[360px] w-full rounded-xl bg-zinc-50 object-contain" />
-              ) : (
-                <div className="flex h-[360px] items-center justify-center rounded-xl border border-dashed border-zinc-300 text-sm text-zinc-500">
-                  Processed image will appear here after prediction
+              <div className="mb-3 font-semibold">Video and detection</div>
+              <div className={videoPreviewUrl ? "grid gap-4 md:grid-cols-2" : "block"}>
+                {videoPreviewUrl && (
+                  <div>
+                    <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Live detections</div>
+                    <div className="relative h-[360px] overflow-hidden rounded-xl bg-black">
+                      <video
+                        ref={videoRef}
+                        src={videoPreviewUrl}
+                        controls
+                        muted
+                        autoPlay
+                        playsInline
+                        onLoadedMetadata={(event) => setVideoDuration(event.currentTarget.duration)}
+                        onPlay={() => setVideoPlaying(true)}
+                        onPause={() => {
+                          setVideoPlaying(false);
+                          if (!videoRef.current?.ended && !loading) setAnalysisStatus("paused");
+                        }}
+                        onEnded={() => {
+                          setVideoPlaying(false);
+                          if (liveMode) void analyze(true);
+                        }}
+                        className="h-full w-full object-contain"
+                      />
+                      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
+                    </div>
+                    <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                      <div className="mb-2 flex items-center justify-between text-xs text-zinc-500">
+                        <span>Empty-space timeline</span>
+                        <span>{analysisEvents.filter(event => event.hasEmptySpace).length} detections</span>
+                      </div>
+                      <div className="relative h-2 rounded-full bg-zinc-200">
+                        {videoDuration > 0 && analysisEvents.map((event, index) => (
+                          <button
+                            key={`${event.time}-${index}`}
+                            type="button"
+                            title={`${Math.floor(event.time / 60)}:${String(Math.floor(event.time % 60)).padStart(2, "0")} - ${event.hasEmptySpace ? `Empty ${event.emptyPct.toFixed(1)}%` : "No empty space"}`}
+                            onClick={() => {
+                              if (videoRef.current) videoRef.current.currentTime = event.time;
+                            }}
+                            className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow ${event.hasEmptySpace ? "bg-rose-500" : "bg-zinc-400"}`}
+                            style={{ left: `${Math.min(100, Math.max(0, (event.time / videoDuration) * 100))}%` }}
+                          />
+                        ))}
+                      </div>
+                      <div className="mt-2 flex justify-between text-[11px] text-zinc-400">
+                        <span>00:00</span>
+                        <span>{videoDuration ? `${Math.floor(videoDuration / 60)}:${String(Math.floor(videoDuration % 60)).padStart(2, "0")}` : "--:--"}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Detection boxes</div>
+                  {imageUrl ? (
+                    <img src={imageUrl} alt="Processed detection" className="h-[360px] w-full rounded-xl bg-zinc-50 object-contain" />
+                  ) : (
+                    <div className="flex h-[360px] items-center justify-center rounded-xl border border-dashed border-zinc-300 text-sm text-zinc-500">
+                      Processed image will appear here after prediction
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           </div>
 

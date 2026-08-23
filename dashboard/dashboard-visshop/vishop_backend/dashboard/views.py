@@ -78,19 +78,42 @@ def _read_image_from_request(request):
         or request.POST.get("camera_url")
         or ""
     ).strip()
-    if not source_url:
+    if not source_url and request.FILES.get("file") is None:
         raise ValueError("source_url required")
 
-    cap = cv2.VideoCapture(source_url)
+    cap, temp_path = _video_capture_from_request(request, source_url)
     if not cap.isOpened():
+        if temp_path:
+            os.remove(temp_path)
         raise ValueError("unable to open video or camera stream")
 
-    ok, image = cap.read()
-    cap.release()
+    try:
+        timestamp_ms = request.POST.get("timestamp_ms")
+        if timestamp_ms:
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0, float(timestamp_ms)))
+        ok, image = cap.read()
+    finally:
+        cap.release()
+        if temp_path:
+            os.remove(temp_path)
     if not ok or image is None:
         raise ValueError("unable to read frame from stream")
 
     return image, None, source_url
+
+
+def _video_capture_from_request(request, source_url):
+    uploaded_video = request.FILES.get("file")
+    if uploaded_video is None:
+        return cv2.VideoCapture(source_url), None
+
+    temp_dir = os.path.join(settings.MEDIA_ROOT, "video_temp")
+    os.makedirs(temp_dir, exist_ok=True)
+    temp_path = os.path.join(temp_dir, f"{uuid.uuid4().hex}_{Path(uploaded_video.name).name}")
+    with open(temp_path, "wb") as destination:
+        for chunk in uploaded_video.chunks():
+            destination.write(chunk)
+    return cv2.VideoCapture(temp_path), temp_path
 
 
 def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
@@ -179,12 +202,23 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
         "emptyPct": float(empty_pct_global),
     }
 
+    detections = {
+        "shelves": [{"x1": float(x1), "y1": float(y1), "x2": float(x2), "y2": float(y2)} for x1, y1, x2, y2 in shelves_xyxy],
+        "products": [{"x1": float(x1), "y1": float(y1), "x2": float(x2), "y2": float(y2)} for x1, y1, x2, y2 in products_xyxy],
+        "emptySpaces": [{"x1": float(x1), "y1": float(y1), "x2": float(x2), "y2": float(y2)} for x1, y1, x2, y2 in empties_xyxy],
+    }
+
     uid = uuid.uuid4().hex[:8]
     out_name = f"shelf_{uid}_pred.jpg"
     out_dir = os.path.join(settings.MEDIA_ROOT, "processed")
     os.makedirs(out_dir, exist_ok=True)
     out_abs = os.path.join(out_dir, out_name)
     cv2.imwrite(out_abs, output_image)
+    
+    # Save clean image for Telegram (without bounding boxes)
+    clean_name = f"shelf_{uid}_clean.jpg"
+    clean_abs = os.path.join(out_dir, clean_name)
+    cv2.imwrite(clean_abs, image)
 
     image_url = request.build_absolute_uri(os.path.join(settings.MEDIA_URL, "processed", out_name))
     alerts_payload: list[dict] = []
@@ -240,7 +274,7 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
 
         if caption:
             try:
-                send_telegram_photo_local(out_abs, caption)
+                send_telegram_photo_local(clean_abs, caption)
             except Exception:
                 pass
 
@@ -250,8 +284,11 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
         "source_type": (request.POST.get("source_type") or "image").strip().lower(),
         "stats": stats,
         "shelves": shelves_out,
+        "detections": detections,
         "alerts": alerts_payload,
         "frames_analyzed": 1,
+        "_output_path": out_abs,
+        "_clean_path": clean_abs,
     }
 
 
@@ -287,34 +324,108 @@ def analyze_live_stream(request):
         or request.POST.get("camera_url")
         or ""
     ).strip()
-    if not source_url:
+    if not source_url and request.FILES.get("file") is None:
         return JsonResponse({"detail": "source_url required"}, status=400)
 
+    complete_video = request.POST.get("complete_video") == "1"
     max_frames = max(1, min(12, int(request.POST.get("max_frames") or 5)))
 
-    cap = cv2.VideoCapture(source_url)
+    cap, temp_path = _video_capture_from_request(request, source_url)
     if not cap.isOpened():
+        if temp_path:
+            os.remove(temp_path)
         return JsonResponse({"detail": "unable to open video or camera stream"}, status=400)
 
     latest_result = None
     analyzed = 0
+    analyzed_results = []
     try:
-        for _ in range(max_frames):
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                break
+        timestamp_ms = request.POST.get("timestamp_ms")
+        if timestamp_ms and not complete_video:
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0, float(timestamp_ms)))
+        if complete_video:
+            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+            sample_every = max(1, int(fps * 3))
+            frame_index = 0
+            while True:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+                if frame_index % sample_every == 0:
+                    result = _analyze_single_frame(frame, request, source_url=source_url, persist_alerts=False)
+                    analyzed_results.append(result)
+                    latest_result = result
+                frame_index += 1
+        else:
+            for _ in range(max_frames):
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
 
-            latest_result = _analyze_single_frame(frame, request, source_url=source_url, persist_alerts=False)
-            analyzed += 1
+                latest_result = _analyze_single_frame(frame, request, source_url=source_url, persist_alerts=False)
+                analyzed += 1
     finally:
         cap.release()
+        if temp_path:
+            os.remove(temp_path)
 
     if latest_result is None:
         return JsonResponse({"detail": "unable to read frame from stream"}, status=400)
 
+    if complete_video:
+        # Aggregate shelf alerts from all frames to avoid spam
+        alert_frames = [
+            result for result in analyzed_results
+            if any(shelf["status"] in ("Warning", "Alert") for shelf in result["shelves"])
+        ]
+        
+        notified = 0
+        cfg = _get_cfg()
+        
+        if alert_frames and cfg.alerts_enabled:
+            # Collect all shelf alerts across all frames
+            shelf_alerts = {}  # shelf_id -> list of (status, empty_pct, products)
+            for result in alert_frames:
+                for shelf in result["shelves"]:
+                    if shelf["status"] in ("Warning", "Alert"):
+                        shelf_id = shelf["id"]
+                        if shelf_id not in shelf_alerts:
+                            shelf_alerts[shelf_id] = []
+                        shelf_alerts[shelf_id].append({
+                            "status": shelf["status"],
+                            "emptyPct": shelf["emptyPct"],
+                            "totalProducts": shelf["totalProducts"]
+                        })
+            
+            # Create comprehensive message
+            if shelf_alerts:
+                message_lines = [f"{cfg.store_name}: Shelf Refill Alert Detected"]
+                message_lines.append(f"Analyzed {len(analyzed_results)} frames from video")
+                message_lines.append("")
+                
+                # Summarize each shelf's worst state
+                for shelf_id in sorted(shelf_alerts.keys(), key=int):
+                    alerts = shelf_alerts[shelf_id]
+                    # Find the worst alert for this shelf
+                    worst = max(alerts, key=lambda x: x["emptyPct"])
+                    message_lines.append(f"Shelf {shelf_id}: {worst['status']} - Empty: {worst['emptyPct']}%, Products: {worst['totalProducts']}")
+                
+                message_lines.append("")
+                message_lines.append(f"Total shelves with alerts: {len(shelf_alerts)}")
+                
+                caption = "\n".join(message_lines)
+                
+                # Send single notification with the first alert frame
+                if send_telegram_photo_local(alert_frames[0]["_clean_path"], caption):
+                    notified = 1
+
+        analyzed = len(analyzed_results)
+
+    response_result = {key: value for key, value in latest_result.items() if key != "_output_path"}
     return JsonResponse({
-        **latest_result,
+        **response_result,
         "live": True,
         "frames_analyzed": analyzed,
         "source_url": source_url,
+        "telegram_frames_sent": notified if complete_video else 0,
     })

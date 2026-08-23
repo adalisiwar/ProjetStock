@@ -11,7 +11,6 @@ Environment variables:
 - TELEGRAM_CHAT_ID:   Target chat ID (user, group, or channel).
 """
 
-
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
