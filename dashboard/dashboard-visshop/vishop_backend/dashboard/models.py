@@ -14,6 +14,8 @@ class SiteConfig(models.Model):
     alerts_enabled = models.BooleanField(default=True)
     telegram_chat_id = models.CharField(max_length=32, blank=True)
     manager_id = models.CharField(max_length=64, blank=True, default="")
+    n8n_webhook_url = models.URLField(blank=True, default="")
+    notification_cooldown_seconds = models.PositiveIntegerField(default=90)
 
     # Thresholds (warning vs. alert)
     warn_empty_pct = models.FloatField(default=30.0)

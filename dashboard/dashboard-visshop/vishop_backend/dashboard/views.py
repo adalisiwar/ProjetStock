@@ -9,14 +9,66 @@ from django.conf import settings
 
 import os
 import uuid
+import json
 import cv2
 import numpy as np
 import datetime
+import requests
+from django.utils import timezone
 from ultralytics import YOLO
 from shapely.geometry import box
 
 from .models import SiteConfig, Alert
 from .alerts_telegram import send_telegram_photo_local  # uses BOT_TOKEN / default CHAT_ID from env
+
+
+def _should_send_notification(last_alert_at, now=None, cooldown_seconds=90):
+    """Skip duplicate shelf notifications during a short cooldown window."""
+    if now is None:
+        now = timezone.now()
+    if last_alert_at is None:
+        return True
+    return (now - last_alert_at).total_seconds() >= max(0, cooldown_seconds)
+
+
+def _send_n8n_whatsapp_webhook(payload, image_path=None):
+    """Send alert fields and an optional JPEG directly to n8n."""
+    webhook_url = (os.getenv("N8N_WEBHOOK_URL") or "").strip()
+    if not webhook_url:
+        return False
+    if not (os.getenv("WHATSAPP_MANAGER_PHONE") or "").strip():
+        return False
+
+    try:
+        webhook_secret = (os.getenv("N8N_WEBHOOK_SECRET") or "").strip()
+        headers = {}
+        if webhook_secret:
+            headers["X-N8N-Webhook-Secret"] = webhook_secret
+
+        form_data = {
+            key: json.dumps(value) if isinstance(value, (dict, list)) else str(value)
+            for key, value in payload.items()
+        }
+        files = None
+        image_file = None
+        if image_path and os.path.exists(image_path):
+            image_file = open(image_path, "rb")
+            files = {"image": (os.path.basename(image_path), image_file, "image/jpeg")}
+
+        try:
+            response = requests.post(
+                webhook_url,
+                data=form_data,
+                files=files,
+                headers=headers,
+                timeout=15,
+            )
+            return response.status_code in (200, 201, 202)
+        finally:
+            if image_file:
+                image_file.close()
+    except Exception:
+        return False
 
 
 def _load_yolo_model(*relative_candidates: str) -> YOLO:
@@ -220,7 +272,13 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
     clean_abs = os.path.join(out_dir, clean_name)
     cv2.imwrite(clean_abs, image)
 
-    image_url = request.build_absolute_uri(os.path.join(settings.MEDIA_URL, "processed", out_name))
+    media_path = f"{settings.MEDIA_URL.rstrip('/')}/processed/{out_name}"
+    public_media_base_url = (os.getenv("PUBLIC_MEDIA_BASE_URL") or "").rstrip("/")
+    image_url = (
+        f"{public_media_base_url}{media_path}"
+        if public_media_base_url
+        else request.build_absolute_uri(media_path)
+    )
     alerts_payload: list[dict] = []
     now_iso = datetime.datetime.now().isoformat(timespec="seconds")
 
@@ -236,6 +294,10 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
         caption = "\n".join(sections)
 
     if persist_alerts:
+        cooldown_seconds = int(getattr(cfg, "notification_cooldown_seconds", 90) or 90)
+        now = timezone.now()
+        pending_shelves = []
+
         for idx, (cnt, ep, ng) in enumerate(zip(counts, empty_pct_per_shelf, empty_gaps_per_shelf), start=1):
             if ep >= float(cfg.alert_empty_pct) or cnt <= int(cfg.alert_min_products):
                 severity = "alert"
@@ -247,10 +309,19 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
             if not severity:
                 continue
 
+            shelf_id = str(idx)
+            latest_alert = Alert.objects.filter(shelf_id=shelf_id).order_by("-created_at").first()
+            if not _should_send_notification(
+                getattr(latest_alert, "created_at", None),
+                now,
+                cooldown_seconds,
+            ):
+                continue
+
             msg = f"Shelf {idx}: empty {ep:.1f}% | {ng} gap(s) | products {cnt}"
-            Alert.objects.create(
+            alert = Alert.objects.create(
                 severity=severity,
-                shelf_id=str(idx),
+                shelf_id=shelf_id,
                 empty_pct=float(ep),
                 gaps=int(ng),
                 products=int(cnt),
@@ -258,11 +329,21 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
                 image_url=image_url,
                 sent_to_telegram=bool(caption),
             )
+            pending_shelves.append({
+                "id": alert.pk,
+                "severity": severity,
+                "shelf_id": shelf_id,
+                "empty_pct": float(ep),
+                "gaps": int(ng),
+                "products": int(cnt),
+                "message": msg,
+                "image_url": image_url,
+            })
             alerts_payload.append({
                 "id": f"{now_iso}-{idx}",
                 "createdAt": now_iso,
                 "severity": severity,
-                "shelfId": str(idx),
+                "shelfId": shelf_id,
                 "emptyPct": float(ep),
                 "gaps": int(ng),
                 "products": int(cnt),
@@ -272,11 +353,23 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
                 "read": False,
             })
 
-        if caption:
+        if caption and pending_shelves:
             try:
                 send_telegram_photo_local(clean_abs, caption)
             except Exception:
                 pass
+
+            _send_n8n_whatsapp_webhook({
+                "event": "shelf_alert",
+                "store_name": getattr(cfg, "store_name", "visshopAI"),
+                "manager_phone": os.getenv("WHATSAPP_MANAGER_PHONE", "").strip(),
+                "alert_count": len(pending_shelves),
+                "shelves": pending_shelves,
+                "caption": caption,
+                "image_filename": os.path.basename(clean_abs),
+                "source_type": (request.POST.get("source_type") or "image").strip().lower(),
+                "sent_at": now.isoformat(),
+            }, image_path=clean_abs)
 
     return {
         "image_url": image_url,
@@ -383,7 +476,7 @@ def analyze_live_stream(request):
         cfg = _get_cfg()
         
         if alert_frames and cfg.alerts_enabled:
-            # Collect all shelf alerts across all frames
+            # Collect all shelf alerts across all frames, then dedupe by shelf and cooldown window.
             shelf_alerts = {}  # shelf_id -> list of (status, empty_pct, products)
             for result in alert_frames:
                 for shelf in result["shelves"]:
@@ -396,28 +489,69 @@ def analyze_live_stream(request):
                             "emptyPct": shelf["emptyPct"],
                             "totalProducts": shelf["totalProducts"]
                         })
-            
-            # Create comprehensive message
+
             if shelf_alerts:
-                message_lines = [f"{cfg.store_name}: Shelf Refill Alert Detected"]
-                message_lines.append(f"Analyzed {len(analyzed_results)} frames from video")
-                message_lines.append("")
-                
-                # Summarize each shelf's worst state
-                for shelf_id in sorted(shelf_alerts.keys(), key=int):
-                    alerts = shelf_alerts[shelf_id]
-                    # Find the worst alert for this shelf
-                    worst = max(alerts, key=lambda x: x["emptyPct"])
-                    message_lines.append(f"Shelf {shelf_id}: {worst['status']} - Empty: {worst['emptyPct']}%, Products: {worst['totalProducts']}")
-                
-                message_lines.append("")
-                message_lines.append(f"Total shelves with alerts: {len(shelf_alerts)}")
-                
-                caption = "\n".join(message_lines)
-                
-                # Send single notification with the first alert frame
-                if send_telegram_photo_local(alert_frames[0]["_clean_path"], caption):
-                    notified = 1
+                cooldown_seconds = int(getattr(cfg, "notification_cooldown_seconds", 90) or 90)
+                now = timezone.now()
+                eligible_shelves = {}
+
+                for shelf_id, alerts in shelf_alerts.items():
+                    latest_alert = Alert.objects.filter(shelf_id=shelf_id).order_by("-created_at").first()
+                    if not _should_send_notification(
+                        getattr(latest_alert, "created_at", None),
+                        now,
+                        cooldown_seconds,
+                    ):
+                        continue
+                    eligible_shelves[shelf_id] = max(alerts, key=lambda x: x["emptyPct"])
+
+                if eligible_shelves:
+                    message_lines = [f"{cfg.store_name}: Shelf Refill Alert Detected"]
+                    message_lines.append(f"Analyzed {len(analyzed_results)} frames from video")
+                    message_lines.append("")
+
+                    for shelf_id in sorted(eligible_shelves.keys(), key=int):
+                        worst = eligible_shelves[shelf_id]
+                        message_lines.append(f"Shelf {shelf_id}: {worst['status']} - Empty: {worst['emptyPct']}%, Products: {worst['totalProducts']}")
+
+                    message_lines.append("")
+                    message_lines.append(f"Total shelves with alerts: {len(eligible_shelves)}")
+
+                    caption = "\n".join(message_lines)
+                    for shelf_id in sorted(eligible_shelves.keys(), key=int):
+                        worst = eligible_shelves[shelf_id]
+                        severity = "alert" if worst["status"] == "Alert" else "warning"
+                        Alert.objects.create(
+                            severity=severity,
+                            shelf_id=str(shelf_id),
+                            empty_pct=float(worst["emptyPct"]),
+                            gaps=0,
+                            products=int(worst["totalProducts"]),
+                            message=f"Shelf {shelf_id}: {worst['status']} - Empty: {worst['emptyPct']}%, Products: {worst['totalProducts']}",
+                            image_url=alert_frames[0]["image_url"],
+                            sent_to_telegram=True,
+                        )
+
+                    if send_telegram_photo_local(alert_frames[0]["_clean_path"], caption):
+                        notified = 1
+
+                    _send_n8n_whatsapp_webhook({
+                        "event": "shelf_alert_summary",
+                        "store_name": getattr(cfg, "store_name", "visshopAI"),
+                        "manager_phone": os.getenv("WHATSAPP_MANAGER_PHONE", "").strip(),
+                        "alert_count": len(eligible_shelves),
+                        "image_url": alert_frames[0]["image_url"],
+                        "shelves": [{
+                            "shelf_id": str(shelf_id),
+                            "severity": "alert" if eligible_shelves[shelf_id]["status"] == "Alert" else "warning",
+                            "empty_pct": eligible_shelves[shelf_id]["emptyPct"],
+                            "total_products": eligible_shelves[shelf_id]["totalProducts"],
+                        } for shelf_id in sorted(eligible_shelves.keys(), key=int)],
+                        "caption": caption,
+                        "image_filename": os.path.basename(alert_frames[0]["_clean_path"]),
+                        "source_type": (request.POST.get("source_type") or "video").strip().lower(),
+                        "sent_at": now.isoformat(),
+                    }, image_path=alert_frames[0]["_clean_path"])
 
         analyzed = len(analyzed_results)
 

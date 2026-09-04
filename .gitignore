@@ -1,0 +1,13 @@
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Local n8n data
+n8n-local/n8n_data/
+
+# Python local environments and generated files
+**/__pycache__/
+**/.pytest_cache/
+**/venv/
+**/media/uploads/

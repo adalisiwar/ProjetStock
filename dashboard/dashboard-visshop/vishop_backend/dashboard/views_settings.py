@@ -2,7 +2,10 @@
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from django.utils.timezone import now
+from django.conf import settings
 import json
+import os
+import threading
 from .models import SiteConfig
 
 def _get_cfg():
@@ -37,6 +40,45 @@ def _bool(v, default):
         return v.lower() in {"1", "true", "yes", "on"}
     return bool(v)
 
+
+def _normalize_whatsapp_phone(value):
+    """Accept a Tunisian local number and store it in international format."""
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    if digits.startswith("216"):
+        digits = digits[3:]
+    if len(digits) != 8 or not digits.startswith(("2", "4", "5", "7", "9")):
+        raise ValueError("WhatsApp manager phone must contain a valid Tunisian 8-digit number")
+    return f"+216{digits}"
+
+
+def _persist_env_value(key, value):
+    """Update one environment entry without changing the other secrets."""
+    env_path = os.path.join(settings.BASE_DIR, ".env")
+    lines = []
+    found = False
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as env_file:
+            lines = env_file.read().splitlines()
+
+    for index, line in enumerate(lines):
+        if line.startswith(f"{key}="):
+            lines[index] = f"{key}={value}"
+            found = True
+            break
+    if not found:
+        lines.append(f"{key}={value}")
+
+    with open(env_path, "w", encoding="utf-8") as env_file:
+        env_file.write("\n".join(lines) + "\n")
+
+
+def _set_env_value_after_response(key, value):
+    """Update the process now and persist after the HTTP response can finish."""
+    os.environ[key] = value
+    writer = threading.Timer(0.25, _persist_env_value, args=(key, value))
+    writer.daemon = True
+    writer.start()
+
 @csrf_exempt
 def site_config_view(request):
     cfg = _get_cfg()
@@ -50,6 +92,8 @@ def site_config_view(request):
             "alerts_enabled": cfg.alerts_enabled,
             "telegram_chat_id": cfg.telegram_chat_id or "",
             "manager_id": getattr(cfg, "manager_id", "") or "",
+            "whatsapp_manager_phone": os.getenv("WHATSAPP_MANAGER_PHONE", ""),
+            "notification_cooldown_seconds": getattr(cfg, "notification_cooldown_seconds", 90) or 90,
 
             # Thresholds (floats for percentages)
             "warn_empty_pct": cfg.warn_empty_pct,
@@ -84,6 +128,13 @@ def site_config_view(request):
         cfg.alerts_enabled   = _bool(data.get("alerts_enabled"), cfg.alerts_enabled)
         cfg.telegram_chat_id = data.get("telegram_chat_id", cfg.telegram_chat_id or "")
         cfg.manager_id = data.get("manager_id", getattr(cfg, "manager_id", "") or "")
+        if "whatsapp_manager_phone" in data:
+            try:
+                normalized_phone = _normalize_whatsapp_phone(data.get("whatsapp_manager_phone"))
+                _set_env_value_after_response("WHATSAPP_MANAGER_PHONE", normalized_phone)
+            except ValueError as exc:
+                return JsonResponse({"detail": str(exc)}, status=400)
+        cfg.notification_cooldown_seconds = _int(data.get("notification_cooldown_seconds"), getattr(cfg, "notification_cooldown_seconds", 90) or 90)
 
         # Thresholds (floats for pct + ints for counts)
         cfg.warn_empty_pct     = _num(data.get("warn_empty_pct"), cfg.warn_empty_pct)
@@ -117,6 +168,8 @@ def site_config_view(request):
                 "alerts_enabled": cfg.alerts_enabled,
                 "telegram_chat_id": cfg.telegram_chat_id or "",
                 "manager_id": getattr(cfg, "manager_id", "") or "",
+                "whatsapp_manager_phone": os.getenv("WHATSAPP_MANAGER_PHONE", ""),
+                "notification_cooldown_seconds": getattr(cfg, "notification_cooldown_seconds", 90) or 90,
                 "warn_empty_pct": cfg.warn_empty_pct,
                 "warn_min_products": cfg.warn_min_products,
                 "alert_empty_pct": cfg.alert_empty_pct,

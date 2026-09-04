@@ -48,6 +48,8 @@ type Config = {
 
   telegram_chat_id: string;
   manager_id: string;
+  whatsapp_manager_phone?: string;
+  notification_cooldown_seconds?: number;
   warn_empty_pct: number;
   warn_min_products: number;
   alert_empty_pct: number;
@@ -83,7 +85,7 @@ function OverallDonutBrand({
   ];
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+      <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm transition duration-200 hover:shadow-md">
       <div className="mb-1 text-lg font-semibold">{title}</div>
       <div className="mb-4 text-sm text-zinc-500">{subtitle}</div>
 
@@ -158,12 +160,13 @@ function OverallDonutBrand({
 /* Stat card */
 function StatCard({ title, value, icon }: { title: string; value: React.ReactNode; icon?: React.ReactNode }) {
   return (
-    <div className="col-span-12 sm:col-span-6 lg:col-span-3 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <div className="group col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md sm:col-span-6 lg:col-span-3">
       <div className="flex items-center justify-between">
-        <div className="text-sm text-zinc-500">{title}</div>
-        <div className="text-zinc-400">{icon}</div>
+        <div className="text-sm font-medium text-zinc-500">{title}</div>
+        <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-600 to-blue-500 text-white shadow-sm">{icon}</div>
       </div>
-      <div className="mt-3 text-2xl font-bold">{value}</div>
+      <div className="mt-3 text-2xl font-bold tracking-tight text-zinc-900">{value}</div>
+      <div className="mt-2 h-1 w-10 rounded-full bg-gradient-to-r from-indigo-500 to-blue-400" />
     </div>
   );
 }
@@ -183,33 +186,36 @@ function DashboardOverview({ alerts, shelves, stats }: { alerts: AlertT[]; shelv
   const healthBg = avgFillRate >= 80 ? "bg-emerald-50" : avgFillRate >= 60 ? "bg-amber-50" : "bg-rose-50";
   
   return (
-    <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
       <div className="mb-4 flex items-center justify-between">
-        <div className="text-lg font-semibold">Dashboard Overview</div>
-        <div className="text-xs text-zinc-500">Last 24 hours</div>
+        <div className="flex items-center gap-2">
+          <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
+          <div className="text-lg font-semibold">Dashboard Overview</div>
+        </div>
+        <div className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-500">Last 24 hours</div>
       </div>
-      
+
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <div className="rounded-xl bg-zinc-50 p-4">
-          <div className="text-xs text-zinc-500">Today's Alerts</div>
+        <div className="rounded-xl border border-zinc-100 bg-gradient-to-br from-white to-zinc-50 p-4 shadow-sm">
+          <div className="text-xs font-medium text-zinc-500">Today's Alerts</div>
           <div className="mt-1 text-2xl font-bold text-zinc-900">{todayAlerts}</div>
           <div className="mt-1 text-xs text-zinc-400">Total alerts today</div>
         </div>
-        
-        <div className="rounded-xl bg-zinc-50 p-4">
-          <div className="text-xs text-zinc-500">Problematic Shelves</div>
+
+        <div className="rounded-xl border border-zinc-100 bg-gradient-to-br from-white to-zinc-50 p-4 shadow-sm">
+          <div className="text-xs font-medium text-zinc-500">Problematic Shelves</div>
           <div className="mt-1 text-2xl font-bold text-zinc-900">{problematicShelves}/{shelves.length}</div>
           <div className="mt-1 text-xs text-zinc-400">Shelves needing attention</div>
         </div>
-        
-        <div className={`rounded-xl ${healthBg} p-4`}>
-          <div className="text-xs text-zinc-500">Average Fill Rate</div>
+
+        <div className={`rounded-xl ${healthBg} border border-zinc-100 p-4 shadow-sm`}>
+          <div className="text-xs font-medium text-zinc-500">Average Fill Rate</div>
           <div className={`mt-1 text-2xl font-bold ${healthColor}`}>{avgFillRate.toFixed(1)}%</div>
           <div className="mt-1 text-xs text-zinc-400">Overall shelf health</div>
         </div>
-        
-        <div className="rounded-xl bg-zinc-50 p-4">
-          <div className="text-xs text-zinc-500">Total Products</div>
+
+        <div className="rounded-xl border border-zinc-100 bg-gradient-to-br from-white to-zinc-50 p-4 shadow-sm">
+          <div className="text-xs font-medium text-zinc-500">Total Products</div>
           <div className="mt-1 text-2xl font-bold text-zinc-900">{stats?.totalProducts ?? 0}</div>
           <div className="mt-1 text-xs text-zinc-400">Products detected</div>
         </div>
@@ -221,16 +227,25 @@ function DashboardOverview({ alerts, shelves, stats }: { alerts: AlertT[]; shelv
 /* Top bar */
 function TopBar() {
   return (
-    <div className="rounded-3xl border border-zinc-200 bg-white px-4 py-3 shadow-md">
-      <div className="flex items-center justify-between">
-        <div className="flex w-full max-w-[520px] items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm">
+    <div className="rounded-3xl border border-zinc-200 bg-white/80 px-4 py-3 shadow-md backdrop-blur">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex w-full max-w-[520px] items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 shadow-sm transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
           <Search className="h-4 w-4 text-zinc-400" aria-hidden="true" />
-          <input aria-label="Search dashboard" placeholder="Search..." className="flex-1 text-sm outline-none placeholder:text-zinc-400" />
+          <input aria-label="Search dashboard" placeholder="Search..." className="flex-1 bg-transparent text-sm outline-none placeholder:text-zinc-400" />
         </div>
-          <div className="flex items-center gap-2">
-          <button aria-label="Notifications" className="relative rounded-xl border border-zinc-200 bg-white p-2 shadow-sm hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-indigo-200">
-            <Bell className="h-5 w-5 text-zinc-600" />
+        <div className="flex items-center gap-3">
+          <button aria-label="Notifications" className="relative grid h-10 w-10 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-600 shadow-sm transition hover:bg-zinc-50 hover:text-indigo-600 hover:shadow focus:outline-none focus:ring-2 focus:ring-indigo-200">
+            <Bell className="h-5 w-5" />
           </button>
+          <div className="hidden items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 shadow-sm sm:flex">
+            <div className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-indigo-600 to-blue-500 text-xs font-bold text-white">VS</div>
+            <div className="leading-tight">
+              <div className="text-sm font-semibold text-zinc-800">Store Manager</div>
+              <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Online
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -322,7 +337,14 @@ export default function App() {
     try { await fetch(`/api/alerts/${id}`, { method: "DELETE" }); } catch {}
   };
   const clearAllAPI = async () => {
-    try { await fetch("/api/alerts/", { method: "DELETE" }); } catch {}
+    try {
+      const response = await fetch("/api/alerts/", { method: "DELETE" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setAlerts([]);
+    } catch (error) {
+      console.error("Failed to clear alerts:", error);
+      await listAlerts();
+    }
   };
 
   useEffect(() => { listAlerts(); }, []);
@@ -338,6 +360,8 @@ export default function App() {
         save_alerts: (data as any).save_alerts ?? data.alerts_enabled ?? true,
         retention_days: typeof (data as any).retention_days === "number" ? (data as any).retention_days : 7,
         manager_id: (data as any).manager_id ?? "",
+        whatsapp_manager_phone: (data as any).whatsapp_manager_phone ?? "",
+        notification_cooldown_seconds: Number((data as any).notification_cooldown_seconds ?? 90),
         empty_conf: asStr((data as any).empty_conf),
         product_conf: asStr((data as any).product_conf),
         shelf_conf: asStr((data as any).shelf_conf),
@@ -364,6 +388,8 @@ export default function App() {
 
         telegram_chat_id: cfg.telegram_chat_id,
         manager_id: cfg.manager_id,
+        whatsapp_manager_phone: cfg.whatsapp_manager_phone ?? "",
+        notification_cooldown_seconds: Number(cfg.notification_cooldown_seconds ?? 90),
         warn_empty_pct: cfg.warn_empty_pct,
         warn_min_products: cfg.warn_min_products,
         alert_empty_pct: cfg.alert_empty_pct,
@@ -618,28 +644,27 @@ export default function App() {
   };
 
   const clearAll = () => {
-    setAlerts([]);
     clearAllAPI();
   };
 
   return (
-    <div className="min-h-screen text-zinc-800" style={{ background: BRAND.grayBg }}>
-      <div className="mx-auto grid max-w-[1400px] grid-cols-12 items-start gap-5 p-4 md:p-6">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 via-slate-50 to-indigo-50/60 text-zinc-800">
+      <div className="mx-auto grid max-w-[1440px] grid-cols-12 items-start gap-5 p-4 md:p-6">
         {/* Sidebar */}
         <aside className="col-span-12 self-start md:sticky md:top-6 md:col-span-3 lg:col-span-2">
           <div className="flex h-[calc(100vh-3rem)] flex-col rounded-3xl border border-zinc-200 bg-white p-4 shadow-md">
             <div className="mb-6 px-1">
-              <img src="/visshop.avif" alt="visshopAI" className="h-50 w-auto" />
+              <img src="/v.png" alt="visshopAI" className="h-40 w-60" />
             </div>
 
             <nav className="mt-2 space-y-1">
-              <a className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100">
+              <a className="flex items-center gap-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-500 px-3 py-2 text-sm font-semibold text-white shadow-sm">
                 <Gauge className="h-4 w-4" /> Dashboard
               </a>
 
               <button
                 onClick={() => setAlertsOpen(true)}
-                className="relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100"
+                className="relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-600 transition hover:bg-zinc-100"
               >
                 <Bell className="h-4 w-4" /> Alerts
                 {unreadCount > 0 && (
@@ -651,13 +676,13 @@ export default function App() {
 
               <button
                 onClick={() => { setSettingsOpen(true); loadCfg(); }}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-zinc-600 transition hover:bg-zinc-100"
               >
                 <Settings className="h-4 w-4" /> Configuration
               </button>
             </nav>
 
-            <div className="mt-auto rounded-2xl bg-zinc-50 p-3 text-xs text-zinc-500">
+            <div className="mt-auto rounded-2xl border border-zinc-100 bg-gradient-to-br from-zinc-50 to-white p-3 text-xs font-medium text-zinc-400">
               © {new Date().getFullYear()} visshopAI
             </div>
           </div>
@@ -670,7 +695,8 @@ export default function App() {
           <DashboardOverview alerts={alerts} shelves={shelves} stats={stats} />
 
           <div className="mb-2">
-            <h1 className="text-2xl font-bold tracking-tight">Welcome to the Dashboard</h1>
+            <div className="text-xs font-semibold uppercase tracking-wider text-indigo-500">Shelf Monitoring</div>
+            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Welcome to the Dashboard</h1>
             <p className="text-sm text-zinc-500">Analyze shelf stock from a local image, a video URL, or a camera stream URL.</p>
           </div>
 
@@ -686,7 +712,10 @@ export default function App() {
           <div className="grid grid-cols-12 gap-4">
             {/* Source selector */}
             <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm xl:col-span-4">
-              <div className="mb-3 font-semibold">Input Source</div>
+              <div className="mb-3 flex items-center gap-2">
+                <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
+                <span className="font-semibold">Input Source</span>
+              </div>
               <div className="flex min-h-[180px] flex-col gap-3 rounded-2xl border-2 border-dashed border-zinc-300 p-6">
                 <div className="grid grid-cols-3 gap-2">
                   {[
@@ -728,7 +757,7 @@ export default function App() {
                       <button
                         onClick={() => inputRef.current?.click()}
                         aria-label="Choose image file"
-                        className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm shadow-sm hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                        className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm shadow-sm transition hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-indigo-100 active:scale-[.98]"
                       >
                         <Upload className="h-4 w-4" /> Choose image
                       </button>
@@ -781,7 +810,7 @@ export default function App() {
                     onClick={() => void analyze()}
                     aria-disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
                     disabled={loading || (sourceType === "image" ? !selectedFile : sourceType === "video" ? !(sourceUrl.trim() || selectedVideoFile) : !sourceUrl.trim())}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm text-white disabled:opacity-60 bg-gradient-to-r from-indigo-600 to-blue-500 shadow-sm hover:from-indigo-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition active:scale-[.98] disabled:opacity-60 bg-gradient-to-r from-indigo-600 to-blue-500 shadow-sm hover:from-indigo-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-indigo-300"
                   >
                     {loading ? "Analyzing..." : liveMode && (sourceType === "video" || sourceType === "camera") ? "Analyze stream" : "Analyze"}
                   </button>
@@ -791,7 +820,10 @@ export default function App() {
 
             {/* Processed Image */}
             <div className="col-span-12 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm xl:col-span-8">
-              <div className="mb-3 font-semibold">Video and detection</div>
+              <div className="mb-3 flex items-center gap-2">
+                <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
+                <span className="font-semibold">Video and detection</span>
+              </div>
               <div className={videoPreviewUrl ? "grid gap-4 md:grid-cols-2" : "block"}>
                 {videoPreviewUrl && (
                   <div>
@@ -876,7 +908,10 @@ export default function App() {
 
           {/* Row 3: Stock Level per Shelf */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-            <div className="mb-3 font-semibold">Stock Level Status (per Shelf)</div>
+            <div className="mb-3 flex items-center gap-2">
+              <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
+              <span className="font-semibold">Stock Level Status (per Shelf)</span>
+            </div>
             <div className="h-[300px]">
               {shelves.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-sm text-zinc-500">
@@ -899,7 +934,10 @@ export default function App() {
 
           {/* Row 5: Table */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-            <div className="mb-3 font-semibold">Shelf Details</div>
+            <div className="mb-3 flex items-center gap-2">
+              <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
+              <span className="font-semibold">Shelf Details</span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm" role="table">
                 <thead>
@@ -955,17 +993,17 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={markAllRead}
-                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-zinc-600 shadow-sm transition hover:bg-zinc-50"
                 >
                   <CheckCircle2 className="h-4 w-4" /> Mark all read
                 </button>
                 <button
                   onClick={clearAll}
-                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs text-rose-600"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-600 shadow-sm transition hover:bg-rose-100"
                 >
                   <Trash2 className="h-4 w-4" /> Clear all
                 </button>
-                <button onClick={() => setAlertsOpen(false)} className="rounded-lg border px-2 py-1 text-sm">
+                <button onClick={() => setAlertsOpen(false)} className="rounded-lg border border-zinc-200 bg-white px-3 py-1 text-sm font-medium text-zinc-600 shadow-sm transition hover:bg-zinc-50">
                   Close
                 </button>
               </div>
@@ -1010,17 +1048,17 @@ export default function App() {
                     </div>
                     <div className="flex items-center gap-1 text-xs">
                       {!a.read && (
+                          <button
+                            onClick={() => markOneRead(a.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-medium text-zinc-600 transition hover:bg-zinc-50"
+                          >
+                            <Check className="h-3.5 w-3.5" /> Mark read
+                          </button>
+                        )}
                         <button
-                          onClick={() => markOneRead(a.id)}
-                          className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-zinc-50"
+                          onClick={() => deleteOne(a.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 font-medium text-rose-600 transition hover:bg-rose-100"
                         >
-                          <Check className="h-3.5 w-3.5" /> Mark read
-                        </button>
-                      )}
-                      <button
-                        onClick={() => deleteOne(a.id)}
-                        className="inline-flex items-center gap-1 rounded border px-2 py-1 text-rose-600 hover:bg-rose-50"
-                      >
                         <Trash2 className="h-3.5 w-3.5" /> Delete
                       </button>
                     </div>
@@ -1039,7 +1077,7 @@ export default function App() {
           <div className="h-full w-[460px] overflow-y-auto border-l border-zinc-200 bg-white p-5">
             <div className="mb-3 flex items-center justify-between">
               <div className="text-lg font-semibold">Configuration</div>
-              <button onClick={() => setSettingsOpen(false)} className="rounded-lg border px-2 py-1 text-sm">Close</button>
+              <button onClick={() => setSettingsOpen(false)} className="rounded-lg border border-zinc-200 bg-white px-3 py-1 text-sm font-medium text-zinc-600 shadow-sm transition hover:bg-zinc-50">Close</button>
             </div>
 
             {!cfg ? (
@@ -1087,6 +1125,26 @@ export default function App() {
                           value={cfg.telegram_chat_id ?? ""}
                           onChange={e => setCfg({ ...cfg!, telegram_chat_id: e.target.value })}
                           placeholder="-1001234567890"
+                        />
+                      </div>
+                      <div>
+                        <div className="text-xs text-zinc-500 mb-1">WhatsApp manager phone</div>
+                        <input
+                          type="tel"
+                          className="w-full rounded border px-3 py-2"
+                          value={cfg.whatsapp_manager_phone ?? ""}
+                          onChange={e => setCfg({ ...cfg!, whatsapp_manager_phone: e.target.value })}
+                          placeholder="55720370 or +21655720370"
+                        />
+                        <div className="mt-1 text-xs text-zinc-500">Saved as +216 followed by the 8-digit number.</div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-zinc-500 mb-1">Notification cooldown (seconds)</div>
+                        <input
+                          type="number" min={0}
+                          className="w-full rounded border px-3 py-2"
+                          value={Number(cfg.notification_cooldown_seconds ?? 90)}
+                          onChange={e => setCfg({ ...cfg!, notification_cooldown_seconds: Number(e.target.value) || 90 })}
                         />
                       </div>
                     </div>
@@ -1221,7 +1279,7 @@ export default function App() {
                   <button
                     onClick={saveCfg}
                     disabled={savingCfg}
-                    className="rounded-xl bg-indigo-600 px-4 py-2 text-white disabled:opacity-60"
+                    className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-blue-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:from-indigo-700 hover:to-blue-600 active:scale-[.98] disabled:opacity-60"
                   >
                     {savingCfg ? "Saving…" : "Save"}
                   </button>

@@ -2,8 +2,11 @@
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse, HttpResponseNotAllowed
 from django.db.models import QuerySet
+from django.conf import settings
 from .models import Alert
 import json
+import os
+from pathlib import Path
 
 """
 Module: dashboard.views_alerts
@@ -40,6 +43,22 @@ def _serialize_alert(a: Alert) -> dict:
     }
 
 
+def _delete_processed_images():
+    """Remove generated shelf result images while preserving unrelated media."""
+    processed_dir = Path(settings.MEDIA_ROOT) / "processed"
+    if not processed_dir.exists():
+        return 0
+
+    deleted = 0
+    for image_path in processed_dir.glob("shelf_*.jpg"):
+        try:
+            image_path.unlink()
+            deleted += 1
+        except OSError:
+            continue
+    return deleted
+
+
 @csrf_exempt
 def alerts_view(request):
     """
@@ -73,6 +92,11 @@ def alerts_view(request):
         except Exception:
             return JsonResponse({"detail": "bad request"}, status=400)
 
+    if request.method == "DELETE":
+        Alert.objects.all().delete()
+        deleted_images = _delete_processed_images()
+        return JsonResponse({"ok": True, "deleted_images": deleted_images})
+
     if request.method == "POST":
         try:
             body = json.loads(request.body.decode("utf-8"))
@@ -84,7 +108,8 @@ def alerts_view(request):
 
             if action == "clear":
                 Alert.objects.all().delete()
-                return JsonResponse({"ok": True})
+                deleted_images = _delete_processed_images()
+                return JsonResponse({"ok": True, "deleted_images": deleted_images})
 
             if action == "delete_one":
                 alert_id = int(body["id"])
@@ -95,4 +120,4 @@ def alerts_view(request):
         except Exception:
             return JsonResponse({"detail": "bad request"}, status=400)
 
-    return HttpResponseNotAllowed(["GET", "PATCH", "POST"])
+    return HttpResponseNotAllowed(["GET", "PATCH", "POST", "DELETE"])
