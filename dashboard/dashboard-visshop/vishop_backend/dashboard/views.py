@@ -14,9 +14,12 @@ import cv2
 import numpy as np
 import datetime
 import requests
+from copy import deepcopy
+from statistics import median
 from django.utils import timezone
 from ultralytics import YOLO
-from shapely.geometry import box
+from shapely.geometry import Point, box
+from shapely.ops import unary_union
 
 from .models import SiteConfig, Alert
 from .alerts_telegram import send_telegram_photo_local  # uses BOT_TOKEN / default CHAT_ID from env
@@ -69,6 +72,112 @@ def _send_n8n_whatsapp_webhook(payload, image_path=None):
                 image_file.close()
     except Exception:
         return False
+
+
+def _shelf_measurements(shelf_polygon, product_boxes, empty_boxes):
+    """Return product count, unique empty-gap count, and non-overlapping empty area."""
+    product_count = sum(
+        1 for product_polygon in product_boxes
+        if shelf_polygon.contains(product_polygon.centroid)
+    )
+    clipped_empty = [
+        shelf_polygon.intersection(empty_polygon)
+        for empty_polygon in empty_boxes
+        if shelf_polygon.intersects(empty_polygon)
+    ]
+    clipped_empty = [geometry for geometry in clipped_empty if not geometry.is_empty]
+    empty_union = unary_union(clipped_empty) if clipped_empty else None
+    empty_area = empty_union.area if empty_union else 0
+    return product_count, len(clipped_empty), empty_area
+
+
+def _stable_video_result(results):
+    """Choose a representative frame using the most frequently detected shelf count."""
+    if not results:
+        return None
+    shelf_counts = {}
+    for result in results:
+        count = len(result.get("shelves", []))
+        shelf_counts[count] = shelf_counts.get(count, 0) + 1
+    stable_count = max(
+        shelf_counts,
+        key=lambda count: (shelf_counts[count], -next(
+            index for index, result in enumerate(results)
+            if len(result.get("shelves", [])) == count
+        )),
+    )
+    matching = [result for result in results if len(result.get("shelves", [])) == stable_count]
+    return matching[0]
+
+
+def _box_iou(first, second):
+    first_box = box(*first)
+    second_box = box(*second)
+    union_area = first_box.union(second_box).area
+    return first_box.intersection(second_box).area / union_area if union_area else 0.0
+
+
+def _aggregate_video_result(results, cfg):
+    """Track shelves by box overlap and aggregate their metrics across video frames."""
+    representative = _stable_video_result(results)
+    if representative is None:
+        return None
+
+    reference_boxes = [shelf.get("box") for shelf in representative.get("shelves", [])]
+    reference_boxes = [candidate for candidate in reference_boxes if candidate]
+    if not reference_boxes:
+        return representative
+
+    grouped = [[] for _ in reference_boxes]
+    for result in results:
+        available = list(enumerate(result.get("shelves", [])))
+        matches = []
+        for reference_index, reference_box in enumerate(reference_boxes):
+            for shelf_index, shelf in available:
+                shelf_box = shelf.get("box")
+                if shelf_box:
+                    matches.append((_box_iou(reference_box, shelf_box), reference_index, shelf_index))
+        used_references = set()
+        used_shelves = set()
+        for overlap, reference_index, shelf_index in sorted(matches, reverse=True):
+            if overlap < 0.25 or reference_index in used_references or shelf_index in used_shelves:
+                continue
+            grouped[reference_index].append(result["shelves"][shelf_index])
+            used_references.add(reference_index)
+            used_shelves.add(shelf_index)
+
+    aggregated = deepcopy(representative)
+    aggregated_shelves = []
+    for reference_index, samples in enumerate(grouped, start=1):
+        if not samples:
+            continue
+        empty_pct = round(float(median(sample["emptyPct"] for sample in samples)), 2)
+        products = round(float(median(sample["totalProducts"] for sample in samples)))
+        gaps = round(float(median(sample.get("gaps", 0) for sample in samples)))
+        if empty_pct >= float(cfg.alert_empty_pct) or products <= int(cfg.alert_min_products):
+            status = "Alert"
+        elif empty_pct >= float(cfg.warn_empty_pct) or products <= int(cfg.warn_min_products):
+            status = "Warning"
+        else:
+            status = "OK"
+        aggregated_shelves.append({
+            "id": str(reference_index),
+            "totalProducts": int(products),
+            "gaps": int(gaps),
+            "emptyPct": empty_pct,
+            "status": status,
+            "box": reference_boxes[reference_index - 1],
+        })
+
+    aggregated["shelves"] = aggregated_shelves
+    aggregated["stats"] = {
+        **representative.get("stats", {}),
+        "totalShelves": len(aggregated_shelves),
+        "totalProducts": int(sum(shelf["totalProducts"] for shelf in aggregated_shelves)),
+        "emptyPct": round(float(median(result["stats"]["emptyPct"] for result in results)), 2),
+        "fillPct": round(100.0 - float(median(result["stats"]["emptyPct"] for result in results)), 2),
+    }
+    return aggregated
 
 
 def _load_yolo_model(*relative_candidates: str) -> YOLO:
@@ -194,22 +303,21 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
 
     for i, sbox in enumerate(shelf_boxes):
         x1, y1, x2, y2 = map(int, shelves_xyxy[i])
-        for pbox in product_boxes:
-            if sbox.intersection(pbox).area / (pbox.area + 1e-9) > 0.3:
-                counts[i] += 1
+        counts[i], empty_gaps_per_shelf[i], empty_area = _shelf_measurements(
+            sbox,
+            product_boxes,
+            [box(*eb) for eb in empties_xyxy],
+        )
         total_products += counts[i]
 
         shelf_area = max((x2 - x1), 0) * max((y2 - y1), 0)
-        empty_area = 0
 
         for eb in empties_xyxy:
             ex1, ey1, ex2, ey2 = map(int, eb)
             ebox = box(ex1, ey1, ex2, ey2)
-            if sbox.intersection(ebox).area / (ebox.area + 1e-9) > 0.3:
+            if sbox.intersects(ebox):
                 if getattr(cfg, "draw_empty_boxes", True):
                     cv2.rectangle(output_image, (ex1, ey1), (ex2, ey2), (0, 0, 255), 2)
-                empty_area += max((ex2 - ex1), 0) * max((ey2 - ey1), 0)
-                empty_gaps_per_shelf[i] += 1
 
         empty_pct = round((empty_area / (shelf_area + 1e-9)) * 100, 2) if shelf_area > 0 else 0.0
         empty_pct_per_shelf[i] = float(empty_pct)
@@ -235,8 +343,10 @@ def _analyze_single_frame(image, request, source_url=None, persist_alerts=True):
         shelves_out.append({
             "id": str(idx),
             "totalProducts": int(cnt),
+            "gaps": int(ng),
             "emptyPct": float(ep),
             "status": status,
+            "box": [float(value) for value in shelves_xyxy[idx - 1]],
         })
 
         if ep > 0 or ng > 0:
@@ -438,7 +548,7 @@ def analyze_live_stream(request):
             cap.set(cv2.CAP_PROP_POS_MSEC, max(0, float(timestamp_ms)))
         if complete_video:
             fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-            sample_every = max(1, int(fps * 3))
+            sample_every = max(1, int(fps * 10))
             frame_index = 0
             while True:
                 ok, frame = cap.read()
@@ -462,15 +572,17 @@ def analyze_live_stream(request):
         if temp_path:
             os.remove(temp_path)
 
+    if complete_video:
+        latest_result = _aggregate_video_result(analyzed_results, _get_cfg())
+
     if latest_result is None:
         return JsonResponse({"detail": "unable to read frame from stream"}, status=400)
 
     if complete_video:
         # Aggregate shelf alerts from all frames to avoid spam
-        alert_frames = [
-            result for result in analyzed_results
-            if any(shelf["status"] in ("Warning", "Alert") for shelf in result["shelves"])
-        ]
+        alert_frames = [latest_result] if any(
+            shelf["status"] in ("Warning", "Alert") for shelf in latest_result["shelves"]
+        ) else []
         
         notified = 0
         cfg = _get_cfg()

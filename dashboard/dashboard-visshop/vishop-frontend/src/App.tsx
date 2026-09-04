@@ -21,7 +21,7 @@ const BRAND = {
 
 /* Types */
 type Stats  = { totalShelves: number; totalProducts: number; fillPct: number; emptyPct: number };
-type Shelf  = { id: string; totalProducts: number; emptyPct: number; status: "OK"|"Warning"|"Alert"; isFilled?: boolean };
+type Shelf  = { id: string; totalProducts: number; gaps?: number; emptyPct: number; status: "OK"|"Warning"|"Alert"; isFilled?: boolean };
 type DetectionBox = { x1: number; y1: number; x2: number; y2: number };
 type Detections = { shelves: DetectionBox[]; products: DetectionBox[]; emptySpaces: DetectionBox[] };
 type AnalysisStatus = "ready" | "running" | "paused" | "completed" | "error";
@@ -180,6 +180,11 @@ function DashboardOverview({ alerts, shelves, stats }: { alerts: AlertT[]; shelv
   }).length;
   
   const problematicShelves = shelves.filter(s => s.status !== "OK").length;
+  const statusCounts = {
+    OK: shelves.filter(s => s.status === "OK").length,
+    Warning: shelves.filter(s => s.status === "Warning").length,
+    Alert: shelves.filter(s => s.status === "Alert").length,
+  };
   const avgFillRate = stats?.fillPct ?? 0;
   
   const healthColor = avgFillRate >= 80 ? "text-emerald-600" : avgFillRate >= 60 ? "text-amber-600" : "text-rose-600";
@@ -218,6 +223,21 @@ function DashboardOverview({ alerts, shelves, stats }: { alerts: AlertT[]; shelv
           <div className="text-xs font-medium text-zinc-500">Total Products</div>
           <div className="mt-1 text-2xl font-bold text-zinc-900">{stats?.totalProducts ?? 0}</div>
           <div className="mt-1 text-xs text-zinc-400">Products detected</div>
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-3 gap-3 border-t border-zinc-100 pt-4">
+        <div className="rounded-xl bg-emerald-50 px-3 py-2">
+          <div className="text-xs font-medium text-emerald-700">OK shelves</div>
+          <div className="mt-1 text-xl font-bold text-emerald-800">{statusCounts.OK}</div>
+        </div>
+        <div className="rounded-xl bg-amber-50 px-3 py-2">
+          <div className="text-xs font-medium text-amber-700">Warnings</div>
+          <div className="mt-1 text-xl font-bold text-amber-800">{statusCounts.Warning}</div>
+        </div>
+        <div className="rounded-xl bg-rose-50 px-3 py-2">
+          <div className="text-xs font-medium text-rose-700">Alerts</div>
+          <div className="mt-1 text-xl font-bold text-rose-800">{statusCounts.Alert}</div>
         </div>
       </div>
     </div>
@@ -266,11 +286,13 @@ export default function App() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [liveMode, setLiveMode] = useState(false);
   const liveTimerRef = useRef<number | null>(null);
+  const analysisAbortRef = useRef<AbortController | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>();
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
   const [analysisEvents, setAnalysisEvents] = useState<AnalysisEvent[]>([]);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("ready");
   const [analyzedFrames, setAnalyzedFrames] = useState(0);
@@ -280,12 +302,14 @@ export default function App() {
   const [detections, setDetections] = useState<Detections>({ shelves: [], products: [], emptySpaces: [] });
   const [stats, setStats] = useState<Stats | null>(null);
   const [shelves, setShelves] = useState<Shelf[]>([]);
+  const [shelfStatusFilter, setShelfStatusFilter] = useState<"all" | Shelf["status"]>("all");
   const [alerts, setAlerts] = useState<AlertT[]>([]);
   const [alertsOpen, setAlertsOpen] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cfg, setCfg] = useState<Config | null>(null);
   const [savingCfg, setSavingCfg] = useState(false);
+  const [configMessage, setConfigMessage] = useState<string | null>(null);
 
   const asStr = (v: any) => (v === null || v === undefined ? "" : String(v));
 
@@ -379,7 +403,15 @@ export default function App() {
 
   const saveCfg = async () => {
     if (!cfg) return;
+    const phoneDigits = String(cfg.whatsapp_manager_phone ?? "").replace(/\D/g, "");
+    const localPhone = phoneDigits.startsWith("216") ? phoneDigits.slice(3) : phoneDigits;
+    if (localPhone.length !== 8) {
+      setConfigMessage("Enter a valid Tunisian manager phone number with 8 digits.");
+      return;
+    }
+
     setSavingCfg(true);
+    setConfigMessage(null);
     try {
       const body = {
         alerts_enabled: cfg.alerts_enabled,
@@ -413,10 +445,10 @@ export default function App() {
         body: JSON.stringify(body),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      alert("Settings saved");
+      setConfigMessage("Settings saved successfully.");
     } catch (e) {
       console.error(e);
-      alert("Save failed");
+      setConfigMessage("Settings could not be saved. Check the backend and try again.");
     } finally {
       setSavingCfg(false);
     }
@@ -431,11 +463,20 @@ export default function App() {
     [shelves]
   );
 
+  const filteredShelves = useMemo(
+    () => shelfStatusFilter === "all"
+      ? shelves
+      : shelves.filter(shelf => shelf.status === shelfStatusFilter),
+    [shelves, shelfStatusFilter]
+  );
+
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (sourceType === "image") {
       setLiveMode(false);
+    } else {
+      setLiveMode(true);
     }
   }, [sourceType]);
 
@@ -449,6 +490,7 @@ export default function App() {
     setVideoPreviewUrl(objectUrl);
     setAnalysisEvents([]);
     setVideoDuration(0);
+    setVideoCurrentTime(0);
     setAnalyzedFrames(0);
     setAnalysisStatus("ready");
     return () => URL.revokeObjectURL(objectUrl);
@@ -520,7 +562,7 @@ export default function App() {
     void analyze();
     liveTimerRef.current = window.setInterval(() => {
       void analyze();
-    }, 3000);
+    }, 10000);
 
     return () => {
       if (liveTimerRef.current) {
@@ -551,6 +593,8 @@ export default function App() {
 
     setLoading(true);
     setAnalysisStatus("running");
+    const abortController = new AbortController();
+    analysisAbortRef.current = abortController;
     try {
       const fd = new FormData();
       fd.append("source_type", sourceType);
@@ -572,7 +616,7 @@ export default function App() {
         ? "/api/analyse/live/"
         : "/api/analyse/";
 
-      const res = await fetch(endpoint, { method: "POST", body: fd });
+      const res = await fetch(endpoint, { method: "POST", body: fd, signal: abortController.signal });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || "prediction failed");
@@ -603,12 +647,32 @@ export default function App() {
         setAlertsOpen(true);
       }
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") {
+        setAnalysisStatus("paused");
+        return;
+      }
       console.error(e);
       setAnalysisStatus("error");
       alert(e instanceof Error ? e.message : "Analyze failed");
     } finally {
+      if (analysisAbortRef.current === abortController) {
+        analysisAbortRef.current = null;
+      }
       setLoading(false);
     }
+  };
+
+  const stopAnalysis = () => {
+    if (liveTimerRef.current) {
+      window.clearInterval(liveTimerRef.current);
+      liveTimerRef.current = null;
+    }
+    analysisAbortRef.current?.abort();
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+    setLiveMode(false);
+    setAnalysisStatus("paused");
   };
 
   const unreadCount = alerts.filter(a => !a.read).length;
@@ -706,6 +770,20 @@ export default function App() {
             </span>
             <span className="text-sm text-zinc-600">Frames analyzed: <strong>{analyzedFrames}</strong></span>
             {lastAnalyzedAt && <span className="text-sm text-zinc-500">Last update: {lastAnalyzedAt}</span>}
+            {videoDuration > 0 && videoPreviewUrl && (
+              <div className="min-w-[220px] flex-1 basis-full sm:basis-auto">
+                <div className="mb-1 flex justify-between text-[11px] text-zinc-500">
+                  <span>Video progress</span>
+                  <span>{`${Math.round((videoCurrentTime / videoDuration) * 100)}%`}</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-blue-500 transition-all"
+                    style={{ width: `${Math.min(100, Math.max(0, (videoCurrentTime / videoDuration) * 100))}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Row 1: Upload + Processed Image */}
@@ -807,13 +885,22 @@ export default function App() {
                     Live stream mode
                   </label>
                   <button
-                    onClick={() => void analyze()}
+                    onClick={() => void analyze(sourceType === "video" && !videoPreviewUrl)}
                     aria-disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
                     disabled={loading || (sourceType === "image" ? !selectedFile : sourceType === "video" ? !(sourceUrl.trim() || selectedVideoFile) : !sourceUrl.trim())}
                     className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition active:scale-[.98] disabled:opacity-60 bg-gradient-to-r from-indigo-600 to-blue-500 shadow-sm hover:from-indigo-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-indigo-300"
                   >
                     {loading ? "Analyzing..." : liveMode && (sourceType === "video" || sourceType === "camera") ? "Analyze stream" : "Analyze"}
                   </button>
+                  {loading && (
+                    <button
+                      type="button"
+                      onClick={stopAnalysis}
+                      className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+                    >
+                      Stop
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -836,15 +923,22 @@ export default function App() {
                         muted
                         autoPlay
                         playsInline
-                        onLoadedMetadata={(event) => setVideoDuration(event.currentTarget.duration)}
+                        onLoadedMetadata={(event) => {
+                          setVideoDuration(event.currentTarget.duration);
+                          setVideoCurrentTime(event.currentTarget.currentTime);
+                        }}
+                        onTimeUpdate={(event) => setVideoCurrentTime(event.currentTarget.currentTime)}
                         onPlay={() => setVideoPlaying(true)}
                         onPause={() => {
                           setVideoPlaying(false);
-                          if (!videoRef.current?.ended && !loading) setAnalysisStatus("paused");
+                          if (!videoRef.current?.ended && !loading) {
+                            setAnalysisStatus("paused");
+                            void analyze();
+                          }
                         }}
                         onEnded={() => {
                           setVideoPlaying(false);
-                          if (liveMode) void analyze(true);
+                          setAnalysisStatus("completed");
                         }}
                         className="h-full w-full object-contain"
                       />
@@ -934,9 +1028,25 @@ export default function App() {
 
           {/* Row 5: Table */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-            <div className="mb-3 flex items-center gap-2">
-              <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
-              <span className="font-semibold">Shelf Details</span>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="h-4 w-1 rounded-full bg-gradient-to-b from-indigo-600 to-blue-500" />
+                <span className="font-semibold">Shelf Details</span>
+                <span className="text-xs text-zinc-500">{filteredShelves.length} of {shelves.length}</span>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+                Status
+                <select
+                  value={shelfStatusFilter}
+                  onChange={event => setShelfStatusFilter(event.target.value as "all" | Shelf["status"])}
+                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-sm font-medium text-zinc-700 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+                >
+                  <option value="all">All</option>
+                  <option value="Alert">Alert</option>
+                  <option value="Warning">Warning</option>
+                  <option value="OK">OK</option>
+                </select>
+              </label>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm" role="table">
@@ -944,6 +1054,7 @@ export default function App() {
                   <tr className="border-b border-zinc-200 bg-zinc-50">
                     <th className="px-3 py-2 text-left font-semibold">Shelf ID</th>
                     <th className="px-3 py-2 text-left font-semibold">Total Products</th>
+                    <th className="px-3 py-2 text-left font-semibold">Gaps</th>
                     <th className="px-3 py-2 text-left font-semibold">Empty %</th>
                     <th className="px-3 py-2 text-left font-semibold">Status</th>
                   </tr>
@@ -951,15 +1062,23 @@ export default function App() {
                 <tbody>
                   {shelves.length === 0 && (
                     <tr>
-                      <td colSpan={4} className="px-3 py-6 text-center text-zinc-500">
+                      <td colSpan={5} className="px-3 py-6 text-center text-zinc-500">
                         No data yet — analyze an image to start.
                       </td>
                     </tr>
                   )}
-                  {shelves.map((s) => (
+                  {shelves.length > 0 && filteredShelves.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-3 py-6 text-center text-zinc-500">
+                        No shelves match this status.
+                      </td>
+                    </tr>
+                  )}
+                  {filteredShelves.map((s) => (
                     <tr key={s.id} className="border-b border-zinc-100 last:border-0">
                       <td className="px-3 py-2 font-medium">{s.id}</td>
                       <td className="px-3 py-2">{numberFmt(s.totalProducts)}</td>
+                      <td className="px-3 py-2">{numberFmt(s.gaps ?? 0)}</td>
                       <td className="px-3 py-2">{percentFmt(s.emptyPct)}</td>
                       <td className="px-3 py-2">
                         <span
@@ -1088,6 +1207,22 @@ export default function App() {
                 <section className="rounded-2xl border p-3">
                   <div className="mb-2 font-medium">Alerts</div>
 
+                  <div className={`mb-3 flex items-start gap-2 rounded-xl border p-3 text-sm ${
+                    cfg.whatsapp_manager_phone
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-700"
+                  }`}>
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <div className="font-medium">
+                        WhatsApp notifications {cfg.whatsapp_manager_phone ? "ready" : "incomplete"}
+                      </div>
+                      <div className="mt-0.5 text-xs opacity-80">
+                        The webhook stays protected in the backend environment configuration.
+                      </div>
+                    </div>
+                  </div>
+
                   <label className="mb-2 flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -1110,13 +1245,6 @@ export default function App() {
                     <div className="mb-2 text-sm font-medium">Notifications</div>
                     <div className="space-y-3">
                       <div>
-                        <div className="text-xs text-zinc-500 mb-1">Manager Telegram ID</div>
-                        <input
-                          className="w-full rounded border px-3 py-2"
-                          value={cfg.manager_id ?? ""}
-                          onChange={e => setCfg({ ...cfg!, manager_id: e.target.value })}
-                          placeholder="123456789"
-                        />
                       </div>
                       <div>
                         <div className="text-xs text-zinc-500 mb-1">Telegram chat ID</div>
@@ -1147,6 +1275,11 @@ export default function App() {
                           onChange={e => setCfg({ ...cfg!, notification_cooldown_seconds: Number(e.target.value) || 90 })}
                         />
                       </div>
+                      {configMessage && (
+                        <div className="rounded-lg bg-zinc-100 px-3 py-2 text-xs text-zinc-600" role="status">
+                          {configMessage}
+                        </div>
+                      )}
                     </div>
                   </div>
 
