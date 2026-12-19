@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Rapport d'avancement — VisShop AI</title>
+<style>
+  @page { size: A4; margin: 18mm 17mm 20mm 17mm; }
+  :root { --ink: #1c2230; --muted: #5b6475; --accent: #4f46e5; --line: #d9dce3; --soft: #f4f5f8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: var(--ink); font-size: 10pt; line-height: 1.45; }
+  h1, h2, h3 { color: var(--ink); line-height: 1.2; }
+  h2 { font-size: 16pt; margin: 0 0 4mm; padding-bottom: 2mm; border-bottom: 2px solid var(--accent); break-after: avoid; }
+  h3 { font-size: 12pt; margin: 6mm 0 2.5mm; color: var(--accent); break-after: avoid; }
+  p { margin: 0 0 2.6mm; text-align: justify; }
+  ul, ol { margin: 0 0 3mm; padding-left: 6mm; }
+  li { margin-bottom: 1.2mm; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 8.6pt; background: var(--soft); padding: 0.2mm 1mm; border-radius: 1mm; }
+  strong { font-weight: 650; }
+  section { break-before: page; }
+  .lead { font-size: 10.6pt; }
+
+  /* Cover */
+  .cover { height: 255mm; display: flex; flex-direction: column; justify-content: space-between; }
+  .cover .band { background: linear-gradient(120deg, #4f46e5, #2563eb); color: #fff; border-radius: 4mm; padding: 16mm 14mm; margin-top: 28mm; }
+  .cover .kicker { text-transform: uppercase; letter-spacing: 0.18em; font-size: 9pt; opacity: 0.85; margin-bottom: 6mm; }
+  .cover h1 { color: #fff; font-size: 30pt; margin: 0 0 4mm; }
+  .cover .subtitle { font-size: 13pt; opacity: 0.95; margin: 0; }
+  .cover .meta { border-top: 1px solid var(--line); padding-top: 5mm; color: var(--muted); font-size: 10pt; }
+  .cover .meta table { border: none; width: auto; margin: 0; }
+  .cover .meta td { border: none; padding: 1mm 8mm 1mm 0; background: none; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; margin: 0 0 10mm; }
+  .kpi { border: 1px solid var(--line); border-radius: 3mm; padding: 5mm; }
+  .kpi .v { font-size: 20pt; font-weight: 700; color: var(--accent); }
+  .kpi .l { font-size: 8.8pt; color: var(--muted); }
+
+  /* TOC */
+  .toc ol { list-style: none; padding: 0; counter-reset: toc; }
+  .toc li { counter-increment: toc; display: flex; gap: 4mm; padding: 2.4mm 0; border-bottom: 1px dotted var(--line); font-size: 11pt; }
+  .toc li::before { content: counter(toc) "."; color: var(--accent); font-weight: 700; width: 7mm; }
+  .toc .desc { color: var(--muted); font-size: 9pt; margin-left: auto; text-align: right; }
+  .note { background: var(--soft); border-left: 3px solid var(--accent); padding: 3mm 4mm; margin: 4mm 0; font-size: 9.2pt; color: var(--muted); }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; margin: 2mm 0 4mm; font-size: 8.8pt; break-inside: avoid; }
+  th { background: #eef0fb; color: var(--ink); text-align: left; font-weight: 650; }
+  th, td { border: 1px solid var(--line); padding: 1.6mm 2mm; vertical-align: top; }
+  tr:nth-child(even) td { background: #fafbfd; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  tr.best td { background: #eef7ee !important; font-weight: 600; }
+
+  /* Figures */
+  figure { margin: 3mm 0 5mm; break-inside: avoid; text-align: center; }
+  figure img { max-width: 100%; max-height: 98mm; border: 1px solid var(--line); border-radius: 1.5mm; }
+  figure.tall img { max-height: 105mm; }
+  figcaption { font-size: 8.6pt; color: var(--muted); margin-top: 1.8mm; text-align: left; line-height: 1.35; }
+  figcaption b { color: var(--ink); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; align-items: start; }
+  .grid2 figure { margin: 2mm 0 3mm; }
+  .grid2 figure img { max-height: 92mm; }
+  .tasks { list-style: none; padding-left: 0; }
+  .tasks li::before { content: "☐"; color: var(--accent); margin-right: 2.5mm; }
+</style>
+</head>
+<body>
+
+<!-- ============ COVER ============ -->
+<div class="cover">
+  <div class="band">
+    <div class="kicker">VisShop AI · Rapport d'avancement</div>
+    <h1>Détection des espaces vides en rayon</h1>
+    <p class="subtitle">Annotation, modèles, tableau de bord et alertes : état au 28 novembre 2026</p>
+  </div>
+  <div>
+    <div class="kpis">
+      <div class="kpi"><div class="v">0,654</div><div class="l">mAP50-95 masque du modèle retenu (contre 0,381 pour l'ancien YOLOv8s)</div></div>
+      <div class="kpi"><div class="v">1054</div><div class="l">images revues selon la règle d'annotation v2</div></div>
+      <div class="kpi"><div class="v">26 → 16</div><div class="l">vides affichés sur l'image de référence (16 annotés)</div></div>
+    </div>
+    <div class="meta">
+      <table>
+        <tr><td><b>Préparé pour</b></td><td>Réunion d'évaluation de l'équipe VisShop AI</td></tr>
+        <tr><td><b>Auteur</b></td><td>Siwar Adali</td></tr>
+        <tr><td><b>Date</b></td><td>28 novembre 2026</td></tr>
+        <tr><td><b>Version en ligne</b></td><td>claude.ai/artifact/HMyUSaJLaXoJAgkyxPr7Mk</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ============ TOC ============ -->
+<section class="toc">
+  <h2>Sommaire</h2>
+  <ol>
+    <li>Synthèse <span class="desc">chiffres clés</span></li>
+    <li>Contexte et objectifs <span class="desc">règle métier, chaîne de traitement</span></li>
+    <li>Annotation des données <span class="desc">règle v2, figures 1 à 12</span></li>
+    <li>Modèles et évaluation <span class="desc">comparaison, figures 13 à 24</span></li>
+    <li>Pipeline et tableau de bord <span class="desc">fonctionnalités, figures 25 à 28</span></li>
+    <li>Alertes Telegram et WhatsApp <span class="desc">règle des 20 %</span></li>
+    <li>Optimisations par rapport au travail antérieur <span class="desc">avant / après</span></li>
+    <li>Limites, risques et prochaines étapes</li>
+  </ol>
+  <div class="note">Toutes les valeurs de ce rapport proviennent des mesures effectuées sur le projet, des captures jointes ou des outils (Roboflow, base de données du tableau de bord). Les métriques de Roboflow sont signalées comme telles : elles sont calculées sur la validation et ne sont pas directement comparables aux mesures sur le test.</div>
+</section>
+
+<!-- ============ 1. SYNTHESE ============ -->
+<section>
+  <h2>1. Synthèse</h2>
+  <p class="lead">La détection des espaces vides atteint 0,654 de mAP50-95 masque sur un test sans fuite, contre 0,381 pour l'ancien modèle YOLOv8s-seg (<code>void_space_run3</code>). Ce gain vient de deux chantiers : une ré-annotation complète du dataset selon une règle écrite (v2), et le passage au modèle RF-DETR-Seg-Medium <code>empty_11-1-3</code> entraîné sur Roboflow.</p>
+  <p>Un audit du pipeline a montré que le tableau de bord n'exploitait pas ce gain : il appelait l'ancienne version du modèle (<code>11-1-2</code>) au seuil de 0,10, d'où 26 vides fragmentés au lieu de 16. Le correctif est écrit et testé (58 tests backend au vert), mais pas encore commité ni déployé.</p>
+  <table>
+    <tr><th>Indicateur</th><th>Avant</th><th>Maintenant</th></tr>
+    <tr><td>Images ré-annotées selon la règle v2</td><td>0</td><td>691 (484 train, 138 valid, 69 test)</td></tr>
+    <tr><td>Meilleur mAP50-95 masque, test propre (65 images)</td><td>0,381 (YOLOv8s, <code>results_arwa</code>)</td><td>0,654 (RF-DETR <code>11-1-3</code>)</td></tr>
+    <tr><td>Vides affichés sur l'image de référence (16 annotés)</td><td>26</td><td>16</td></tr>
+    <tr><td>Règle d'alerte</td><td>50 % / 60 % ou nombre de produits</td><td>20 % de vide par section</td></tr>
+    <tr><td>Tests automatisés backend</td><td>41</td><td>58</td></tr>
+  </table>
+
+  <h2 style="margin-top:9mm">2. Contexte et objectifs</h2>
+  <p>VisShop AI analyse des photos ou des flux vidéo de rayons et prévient le responsable quand une section d'étagère doit être réapprovisionnée. La règle métier fixée par la direction : alerte à partir d'environ 20 % de manque dans une section.</p>
+  <p>Le système enchaîne trois modèles et un calcul :</p>
+  <ol>
+    <li>Segmentation des espaces vides (classe unique <code>empty</code>).</li>
+    <li>Découpage du rayon en sections, par un modèle de rangées ou par un plan de zones dessiné pour chaque caméra.</li>
+    <li>Détection des produits, dont les boîtes sont retirées de la surface vide.</li>
+    <li>Calcul du taux de vide par section, puis alerte Telegram et WhatsApp (via n8n) avec l'image annotée.</li>
+  </ol>
+  <p>Les objectifs de la période : fiabiliser la détection des vides, choisir les meilleurs modèles à partir de mesures comparables, et rendre les alertes cohérentes avec la règle des 20 %.</p>
+</section>
+
+<!-- ============ 3. ANNOTATION ============ -->
+<section>
+  <h2>3. Annotation des données</h2>
+  <p>Les 1054 images du dataset ont été revues une à une selon la règle d'annotation finale v2. Elle remplace des annotations incohérentes : bandes de sol au premier plan, colonnes stockées en profondeur, espace au-dessus des produits et interstices étroits étaient annotés comme vides.</p>
+  <p>Une zone n'est annotée que si elle remplit les cinq conditions :</p>
+  <ol>
+    <li>Fond du rayon visible sur toute la profondeur.</li>
+    <li>Aucun produit de la même colonne visible plus loin.</li>
+    <li>Largeur au moins égale à celle d'un produit voisin.</li>
+    <li>Aucun produit à l'intérieur : le polygone s'arrête aux bords des produits.</li>
+    <li>Aucune structure : rail de prix, montant, séparateur et sol sont exclus.</li>
+  </ol>
+  <p>Les polygones sont produits par SAM2.1 à partir d'une boîte et de points, puis vérifiés visuellement. Chaque décision est tracée dans un registre (<code>annotation_v2/decisions.jsonl</code>) et les cas ambigus sont fixés dans <code>CONVENTIONS.md</code>.</p>
+  <div class="grid2">
+    <table>
+      <tr><th>Bilan de la revue (registre, 01/11)</th><th class="num">Images</th></tr>
+      <tr><td>Positives (au moins un vide conforme)</td><td class="num">353</td></tr>
+      <tr><td>Négatives (rayon sans vide conforme)</td><td class="num">501</td></tr>
+      <tr><td>Exclues (flou, occlusion, profondeur invérifiable, hors domaine)</td><td class="num">148</td></tr>
+      <tr><td>Doublons val/test d'une photo de train, retirés</td><td class="num">52</td></tr>
+    </table>
+    <table>
+      <tr><th>Dataset v2 (28/11)</th><th class="num">Images</th><th class="num">Positives</th><th class="num">Polygones</th></tr>
+      <tr><td>Train</td><td class="num">484</td><td class="num">340</td><td class="num">1934</td></tr>
+      <tr><td>Valid</td><td class="num">138</td><td class="num">97</td><td class="num">475</td></tr>
+      <tr><td>Test</td><td class="num">69</td><td class="num">45</td><td class="num">214</td></tr>
+    </table>
+  </div>
+  <p>Le dossier v2 a été reconstruit le 28/11. Il compte 691 images, comme le dataset Roboflow <code>empty_11-1</code> sur lequel le modèle <code>11-1-3</code> est entraîné, mais ne correspond plus exactement au registre du 01/11 : le détail des changements entre les deux reste à documenter. Un contrôle de fuite refait le 28/11 (nom de la photo source et empreinte pHash) signale encore 4 images de test proches d'une image de train ; les résultats sont donc aussi donnés sur les 65 images propres.</p>
+
+  <h3>Contrôle des fuites entre train et test</h3>
+  <div class="grid2">
+    <figure><img src="img/F11.jpg" alt="Contrôle de fuite pHash, version courte">
+      <figcaption><b>Figure 11</b> — Contrôle de fuite dans le notebook : empreintes pHash des images de valid et de test comparées à celles du train, seuil ≤ 6 : aucune paire trouvée.</figcaption></figure>
+    <figure><img src="img/F12.jpg" alt="Contrôle de fuite pHash, version détaillée">
+      <figcaption><b>Figure 12</b> — Même contrôle, avec affichage des paires : 0 quasi-doublon train/valid et 0 train/test au seuil pHash ≤ 6. Le contrôle étendu de l'audit (rotations, miroir, seuil 8 et nom de la photo source) en relève 4 dans le test.</figcaption></figure>
+  </div>
+</section>
+
+<div class="sub">
+  <h3>Exemples d'annotation</h3>
+  <p>Les figures 1 à 10 montrent la règle appliquée à des scènes variées : vitrines réfrigérées, rayons vus de face, vues plongeantes de vidéosurveillance et vues générales de magasin.</p>
+  <figure><img src="img/F01.jpg" alt="Vitrine réfrigérée annotée">
+    <figcaption><b>Figure 1</b> — Vitrine réfrigérée à portes vitrées : chaque niveau vide a son polygone, limité par les montants des portes ; les quelques produits restants en bas sont découpés hors du polygone.</figcaption></figure>
+  <figure><img src="img/F02.jpg" alt="Rayon yaourts annoté">
+    <figcaption><b>Figure 2</b> — Rayon yaourts vu de face : un polygone par vide contigu, arrêté aux bords des produits voisins et au-dessus du rail de prix (conditions 3, 4 et 5).</figcaption></figure>
+  <figure><img src="img/F03.jpg" alt="Gondole Soda Drinks annotée">
+    <figcaption><b>Figure 3</b> — Gondole « Soda Drinks » : les vides épousent la silhouette des bouteilles restantes (condition 4). La même scène est reprise en prédiction à la figure 23.</figcaption></figure>
+  <figure><img src="img/F04.jpg" alt="Vue plongeante d'une gondole annotée">
+    <figcaption><b>Figure 4</b> — Vue plongeante d'une gondole de conserves et de sauces : niveaux vides annotés malgré la perspective, rails de prix exclus.</figcaption></figure>
+  <figure><img src="img/F05.jpg" alt="Image de vidéosurveillance annotée">
+    <figcaption><b>Figure 5</b> — Image de type vidéosurveillance (CAM 03, 06/11/2026) : les polygones s'arrêtent aux produits et laissent de côté rails et montants.</figcaption></figure>
+  <figure><img src="img/F06.jpg" alt="Vue aérienne avec clients annotée">
+    <figcaption><b>Figure 6</b> — Vue aérienne avec clients : petits vides annotés sur deux gondoles, jusque dans la rangée du premier plan.</figcaption></figure>
+  <figure><img src="img/F07.jpg" alt="Rupture totale annotée">
+    <figcaption><b>Figure 7</b> — Rupture totale des niveaux supérieurs d'une allée : chaque niveau visible est annoté en entier, et le polygone contourne la cliente qui masque une partie du rayon.</figcaption></figure>
+  <figure><img src="img/F08.jpg" alt="Plusieurs allées annotées">
+    <figcaption><b>Figure 8</b> — Plusieurs allées fréquentées : niveaux vides annotés, silhouettes des clients découpées hors des polygones.</figcaption></figure>
+  <figure><img src="img/F09.jpg" alt="Vue générale de magasin, angle 1">
+    <figcaption><b>Figure 9</b> — Vue générale d'un magasin : présentoirs vides annotés sur tout le plan, y compris les étals en îlot.</figcaption></figure>
+  <figure><img src="img/F10.jpg" alt="Vue générale de magasin, angle 2">
+    <figcaption><b>Figure 10</b> — Même type de scène sous un autre angle : les présentoirs vides sont délimités un par un.</figcaption></figure>
+</div>
+
+<!-- ============ 4. MODELES ============ -->
+<section>
+  <h2>4. Modèles et évaluation</h2>
+  <p class="lead">RF-DETR-Seg-Medium <code>empty_11-1-3</code> est retenu pour les vides : il dépasse le meilleur YOLO de 7,6 points de mAP50-95 masque. Les neuf modèles candidats ont été mesurés avec le même script, sur le même test figé, avec la même latence CPU (médiane sur 30 images après 3 images de chauffe).</p>
+  <table>
+    <tr><th>Modèle (vides)</th><th>Données d'entraînement</th><th class="num">mAP50-95 masque</th><th class="num">mAP50 masque</th><th class="num">mAP50-95 boîte</th><th class="num">CPU médiane</th></tr>
+    <tr class="best"><td>RF-DETR <code>11-1-3</code></td><td>Roboflow, dataset v3</td><td class="num">0,654</td><td class="num">0,887</td><td class="num">0,623</td><td class="num">689 ms</td></tr>
+    <tr><td>YOLOv8s-seg <code>v8s_640_baseline</code></td><td>v2</td><td class="num">0,578</td><td class="num">0,818</td><td class="num">0,597</td><td class="num">166 ms</td></tr>
+    <tr><td>YOLO11s-seg <code>y11s_640_ctx</code></td><td>v2</td><td class="num">0,570</td><td class="num">0,800</td><td class="num">0,582</td><td class="num">149 ms</td></tr>
+    <tr><td>RF-DETR <code>11-1-2</code></td><td>Roboflow, dataset v2</td><td class="num">0,562</td><td class="num">0,805</td><td class="num">0,540</td><td class="num">532 ms</td></tr>
+    <tr><td>YOLO11s-seg <code>y11s_960_ctx</code></td><td>v2</td><td class="num">0,522</td><td class="num">0,784</td><td class="num">0,559</td><td class="num">320 ms</td></tr>
+    <tr><td>YOLOv8s-seg <code>v5_retour_v8s</code></td><td>ancien dataset</td><td class="num">0,525</td><td class="num">0,751</td><td class="num">0,559</td><td class="num">209 ms</td></tr>
+    <tr><td>YOLO11s-seg <code>yolo11s-seg</code></td><td>ancien dataset</td><td class="num">0,518</td><td class="num">0,742</td><td class="num">0,548</td><td class="num">151 ms</td></tr>
+    <tr><td>YOLO11s-seg <code>training_v2/yolo11s-seg</code></td><td>v2</td><td class="num">0,470</td><td class="num">0,692</td><td class="num">0,501</td><td class="num">202 ms</td></tr>
+    <tr><td>YOLOv8s-seg <code>void_space_run3</code></td><td>ancien dataset</td><td class="num">0,381</td><td class="num">0,673</td><td class="num">0,399</td><td class="num">161 ms</td></tr>
+  </table>
+  <p>Test : <code>void space in shelf v2</code>, 65 images sans fuite (45 positives à l'origine sur 69). Sur les 69 images, la mesure retrouve les chiffres de référence du notebook Roboflow (0,648 contre 0,650).</p>
+  <p>Les modèles entraînés sur les données ré-annotées battent ceux de l'ancien dataset : 0,578 contre 0,525 pour la même architecture YOLOv8s. Le YOLOv8s v2 reste un repli possible s'il faut descendre sous 0,2 s par image sur CPU.</p>
+  <p>Côté Roboflow, le modèle <code>11-1-3</code> a été entraîné sur le dataset <code>empty_11-1</code> (691 images, version du 22/11/2026) en partant du modèle <code>11-1-2</code>. Sur son jeu de validation, Roboflow affiche 89,6 % de mAP@50, 89,7 % de précision, 84,4 % de rappel et 87,0 % de F1. Ces chiffres viennent de l'outil et ne sont pas directement comparables au tableau ci-dessus, mesuré sur le test.</p>
+
+  <h3>Produits et étagères</h3>
+  <p>Pour les autres tâches, aucune métrique comparable n'a pu être calculée :</p>
+  <ul>
+    <li><strong>Produits</strong> : aucun jeu de test annoté n'est disponible localement. Au contrôle visuel, le modèle SKU-110K YOLOv8m trouve 6 produits sur l'image de référence contre 1 pour le modèle actuel, pour une latence de 350 ms contre 74 ms. Recommandation provisoire : SKU-110K YOLOv8m.</li>
+    <li><strong>Étagères</strong> : le modèle déployé segmente des bords de rangée, alors que le seul test annoté décrit des niveaux complets. L'autre modèle (YOLOv8n-seg, 0,706 sur ce test) s'effondre sur les rayons vides. Le modèle déployé est conservé à titre provisoire.</li>
+  </ul>
+</section>
+
+<div class="sub">
+  <h3>Entraînement sur Roboflow</h3>
+  <figure><img src="img/F13.jpg" alt="Fiche du modèle 11-1-3 sur Roboflow">
+    <figcaption><b>Figure 13</b> — Fiche du modèle <code>empty_11-1-3-rfdetr-seg-medium-t1</code> : dataset du 22/11/2026, 0,94 crédit consommé pour l'entraînement, métriques de validation (mAP@50 89,6 %, précision 89,7 %, rappel 84,4 %, F1 87,0 %).</figcaption></figure>
+  <figure><img src="img/F14.jpg" alt="Courbes d'entraînement et mAP par classe">
+    <figcaption><b>Figure 14</b> — Courbes de perte (Dice, classe, localisation) sur une soixantaine d'époques, et mAP50 de 90,0 % pour la classe <code>empty</code> sur la validation.</figcaption></figure>
+  <figure><img src="img/F15.jpg" alt="Consommation Roboflow">
+    <figcaption><b>Figure 15</b> — Coût Roboflow du cycle 01/11 – 01/12/2026 : 6,64 crédits au total, dont 4,2 pour le dataset, 1,66 pour l'entraînement et 0,78 pour le déploiement.</figcaption></figure>
+</div>
+
+<div class="sub">
+  <h3>Tests qualitatifs</h3>
+  <p>Le modèle a été testé sur des images absentes du dataset (figures 16 à 18), puis sur des photos prises en magasin et des images du test (figures 19 à 23).</p>
+  <figure><img src="img/F16.jpg" alt="Recherche d'images de rayons">
+    <figcaption><b>Figure 16</b> — Image de rayon de céréales trouvée sur le web (recherche « shop shelves »), retenue comme test hors dataset.</figcaption></figure>
+  <figure><img src="img/F17.jpg" alt="Test Roboflow sur l'image de céréales">
+    <figcaption><b>Figure 17</b> — Cette image testée sur Roboflow au seuil de 50 % : 3 vides détectés, à 96, 95 et 94 %. La fiche indique un entraînement sur <code>empty_11-1</code> (691 images) à partir du modèle <code>11-1-2</code>.</figcaption></figure>
+  <figure><img src="img/F18.jpg" alt="Test Roboflow sur une allée vide">
+    <figcaption><b>Figure 18</b> — Allée aux étagères presque vides, seuil de 50 % : 16 vides détectés, un par niveau, avec des confiances de 84 à 96 %.</figcaption></figure>
+</div>
+
+<div class="sub">
+  <div class="grid2">
+    <figure class="tall"><img src="img/F19.jpg" alt="Photo en magasin, allée">
+      <figcaption><b>Figure 19</b> — Photo prise en magasin, prédiction locale du modèle <code>11-1-3</code> (en violet) : une seule petite détection en fond d'allée, rien sur le sol ni sur les rayons pleins.</figcaption></figure>
+    <figure class="tall"><img src="img/F20.jpg" alt="Photo en magasin, rayon avec client">
+      <figcaption><b>Figure 20</b> — Allée avec client et chariot : vides détectés sur trois niveaux du rayon de gauche.</figcaption></figure>
+    <figure class="tall"><img src="img/F21.jpg" alt="Prédiction sur un rayon d'entretien">
+      <figcaption><b>Figure 21</b> — Rayon de produits d'entretien (sortie <code>outputs/pred_IMG_20261105_114350…</code>) : deux vides détectés sur un rayon presque plein.</figcaption></figure>
+    <figure class="tall"><img src="img/F22.jpg" alt="Prédiction sur un rayon d'hygiène">
+      <figcaption><b>Figure 22</b> — Rayon couches et hygiène : vides détectés sur plusieurs niveaux, dont les grandes zones vides du bas.</figcaption></figure>
+  </div>
+</div>
+
+<div class="sub">
+  <figure><img src="img/F23.jpg" alt="Prédiction sur la gondole Soda Drinks">
+    <figcaption><b>Figure 23</b> — Gondole « Soda Drinks » (scène de la figure 3) : vides détectés avec des confiances de 0,91 à 0,96, contours proches de l'annotation.</figcaption></figure>
+  <figure><img src="img/F24.jpg" alt="Comparaison des modèles sur le même test">
+    <figcaption><b>Figure 24</b> — Comparaison de cinq modèles sur le même split de test (notebook) : mAP50-95 boîte et masque. Le modèle Roboflow <code>11-1-3</code> arrive en tête ; le tableau de la section 4 étend cette comparaison à neuf modèles.</figcaption></figure>
+</div>
+
+
+<!-- ============ 5. PIPELINE ============ -->
+<section>
+  <h2>5. Pipeline et tableau de bord</h2>
+  <p class="lead">Le tableau de bord (Django pour le backend, React et TypeScript pour le frontend) analyse désormais images, vidéos et flux caméra, et applique des plans de zones nommées par caméra.</p>
+  <table>
+    <tr><th style="width:28%">Fonctionnalité</th><th>Ce qu'elle fait</th></tr>
+    <tr><td>Analyse d'image</td><td>Envoi d'une photo ; affichage des vides, produits et zones en calques activables</td></tr>
+    <tr><td>Analyse vidéo et flux caméra</td><td>Une image toutes les 10 s sur une vidéo complète, ou quelques images d'un flux ; sections suivies d'une image à l'autre et taux agrégés par médiane</td></tr>
+    <tr><td>Éditeur de plan de caméra</td><td>Polygones dessinés à la main et nommés par catégorie, rattachés à une allée et à l'URL de la caméra (stockée sous forme d'empreinte, sans identifiants)</td></tr>
+    <tr><td>Calcul par section</td><td>Surface vide dans la section, moins les boîtes produits, rapportée à la surface de la section ; chevauchements vide/produit hachurés à l'écran</td></tr>
+    <tr><td>Paramètres</td><td>Seuils de confiance des trois modèles, activation des alertes, chat Telegram, webhook n8n, délai anti-doublon, rétention</td></tr>
+    <tr><td>Historique des alertes</td><td>Liste, lecture et suppression des alertes et des images associées</td></tr>
+  </table>
+  <p>L'audit du 28/11 a rejoué dans le vrai code du backend l'image de test que le tableau de bord affichait avec 26 vides. Trois causes expliquent l'écart avec les 16 vides de la page Roboflow :</p>
+  <ol>
+    <li>Le backend appelait l'ancien modèle <code>11-1-2</code>, aussi imposé par une variable du <code>.env</code>.</li>
+    <li>Le seuil de confiance était de 0,10 au lieu de 0,50 : 10 détections de plus, dont 5 minuscules.</li>
+    <li>Les contours étaient tracés bruts : jusqu'à 493 sommets, et 3 polygones qui se croisaient eux-mêmes.</li>
+  </ol>
+  <p>Le correctif règle les trois points : modèle <code>11-1-3</code>, seuil 0,5, surface minimale de 0,2 % de l'image, un polygone par détection sans doublon, contour simplifié pour l'affichage. Une détection confiante au masque inutilisable est gardée sous forme de boîte, signalée et dessinée en jaune. Sur l'image de référence, l'affichage passe à 16 vides, de 11 sommets en médiane (40 au maximum), sans polygone invalide.</p>
+  <p>Le modèle peut tourner de trois façons : dans le processus Python, via un serveur d'inférence Roboflow en Docker sur le poste (<code>localhost:9001</code>), ou via l'API hébergée de Roboflow. Le mode serveur n'est testé que par des tests simulés.</p>
+</section>
+
+<div class="sub" style="break-before:page">
+  <h3 style="margin-top:0">Panneau « Video and detection »</h3>
+  <p>Les figures 25 à 28 montrent les calques du panneau, activés un à un sur la même image de rayon.</p>
+  <div class="grid2">
+    <figure><img src="img/F25.jpg" alt="Calques désactivés">
+      <figcaption><b>Figure 25</b> — Tous calques désactivés : l'image analysée (rayon de produits frais) et les compteurs du résultat, soit 20 produits, 3 zones d'étagère et 6 vides.</figcaption></figure>
+    <figure><img src="img/F26.jpg" alt="Calque des vides">
+      <figcaption><b>Figure 26</b> — Calque « Empty spaces » : les 6 vides détectés, tracés en rouge, un polygone par emplacement vide.</figcaption></figure>
+    <figure><img src="img/F27.jpg" alt="Calques zones et vides">
+      <figcaption><b>Figure 27</b> — Calques « Shelf areas » et « Empty spaces » : les 3 rangées détectées apparaissent en bandes colorées le long des rails de prix.</figcaption></figure>
+    <figure><img src="img/F28.jpg" alt="Tous les calques">
+      <figcaption><b>Figure 28</b> — Tous les calques actifs : les 20 boîtes produits s'ajoutent en vert. Ce sont ces boîtes qui sont retirées de la surface vide dans le calcul par section.</figcaption></figure>
+  </div>
+</div>
+
+<!-- ============ 6. ALERTES ============ -->
+<section>
+  <h2>6. Alertes Telegram et WhatsApp</h2>
+  <p class="lead">Avec le correctif (écrit et testé, pas encore déployé), les alertes suivent une seule règle : une section est signalée dès que son taux de vide arrondi atteint 20 %. L'envoi Telegram, le relais WhatsApp via n8n, le délai anti-doublon de 90 s par section et l'historique en base sont en place.</p>
+  <p>L'alerte incohérente du 14/11 a été expliquée à partir de la base et du plan de zones enregistré :</p>
+  <ul>
+    <li><strong>Noms de zones sans rapport avec l'image</strong> (« orange drinks », « wine ») : ce sont les noms saisis à la main dans le plan de la caméra, appliqués à l'image analysée. Aucun nom n'est déduit de l'image.</li>
+    <li><strong>Pourcentages quasi identiques</strong> (49,5 à 54,2 %) : chaque zone couvrait à la fois une baie vide et une baie pleine, d'où environ 50 % partout.</li>
+    <li><strong>Gravités Warning et Alert</strong> : l'ancien code combinait des seuils à 50 et 60 % et un nombre minimal de produits. Une section passait en alerte rien qu'avec 2 produits.</li>
+  </ul>
+  <table>
+    <tr><th></th><th>Ancien message (14/11)</th><th>Nouveau message</th></tr>
+    <tr><td>Gravité</td><td>Warning ou Alert, seuils 50/60 % ou nombre de produits</td><td>Alert à partir de 20 %</td></tr>
+    <tr><td>Taux</td><td>53.3 %, une décimale</td><td>53 %, arrondi à l'entier</td></tr>
+    <tr><td>Sections listées</td><td>toutes celles dépassant l'un des critères</td><td>uniquement celles à 20 % ou plus</td></tr>
+    <tr><td>Localisation</td><td>nom de zone</td><td>magasin, allée et section</td></tr>
+    <tr><td>Exemple</td><td><code>orange drinks: empty 53.3% | 1 gap(s) | products 12</code></td><td><code>Section Orangina: 51% empty</code></td></tr>
+  </table>
+  <p>Reste à faire côté données : redessiner le plan de la caméra boissons avec une zone par baie et par niveau. Sans cela, une section qui mêle une baie vide et une baie pleine restera diluée autour de 50 %.</p>
+</section>
+
+<!-- ============ 7. OPTIMISATIONS ============ -->
+<section>
+  <h2>7. Optimisations par rapport au travail antérieur</h2>
+  <p class="lead">Le gain principal vient des données et du choix du modèle, pas du réglage : le mAP50-95 masque passe de 0,381 à 0,654 sur le même test.</p>
+  <table>
+    <tr><th style="width:15%">Domaine</th><th>Avant</th><th>Maintenant</th><th>Effet</th></tr>
+    <tr><td>Annotation</td><td>Vides annotés sans règle commune (sol, profondeur, interstices inclus)</td><td>Règle v2 en 5 conditions, polygones SAM2.1 vérifiés, registre des décisions</td><td>Même architecture YOLOv8s : 0,525 → 0,578 de mAP50-95 masque</td></tr>
+    <tr><td>Fuites train/test</td><td>52 copies (retournées, recadrées) d'images de train en valid/test</td><td>Copies retirées ; contrôle pHash et nom de source</td><td>Scores mesurés sur un test propre (65 images)</td></tr>
+    <tr><td>Modèle de vides</td><td>YOLOv8s-seg <code>void_space_run3</code></td><td>RF-DETR-Seg-Medium <code>11-1-3</code></td><td>0,381 → 0,654 de mAP50-95 masque</td></tr>
+    <tr><td>Évaluation</td><td>Chiffres de chaque outil, sur des tests différents</td><td>Un script commun : même test, mAP COCO masque et boîte, latence CPU, planche visuelle</td><td>9 modèles de vides comparés à l'identique</td></tr>
+    <tr><td>Affichage des vides</td><td>Ancien modèle, seuil 0,10, contours bruts</td><td>Modèle <code>11-1-3</code>, seuil 0,5, surface minimale, sans doublon, contour simplifié</td><td>26 → 16 vides sur l'image de référence ; 132 → 11 sommets en médiane</td></tr>
+    <tr><td>Masque invalide</td><td>L'analyse entière échouait</td><td>Détection gardée en boîte, signalée, dessinée en jaune</td><td>Aucune détection confiante perdue en silence</td></tr>
+    <tr><td>Alertes</td><td>Seuils 50/60 % ou nombre de produits, 1 décimale</td><td>Seuil unique de 20 %, taux entier, magasin/allée/section</td><td>Conforme à la règle de la direction</td></tr>
+    <tr><td>Déploiement du modèle</td><td>API hébergée uniquement</td><td>Local, serveur Docker sur le poste ou API hébergée</td><td>Fonctionnement possible sans envoyer les images au cloud</td></tr>
+    <tr><td>Tests backend</td><td>41</td><td>58, dont un test de non-régression sur les vraies prédictions de l'image de référence</td><td>Régressions détectées avant déploiement</td></tr>
+  </table>
+  <p>Coût : RF-DETR est plus lent sur CPU (environ 0,69 s par image, contre 0,17 s pour le meilleur YOLO), ce qui reste compatible avec une analyse toutes les 10 s par caméra.</p>
+
+</section>
+
+<!-- ============ 8. LIMITES ============ -->
+<section>
+  <h2>8. Limites, risques et prochaines étapes</h2>
+  <p class="lead">Le point le plus urgent est la sécurité : le fichier <code>.env</code> du backend est suivi par git et présent sur GitHub depuis le premier commit.</p>
+  <p>Limites connues :</p>
+  <ul>
+    <li><strong>Correctifs non déployés</strong> : ils sont sur la branche <code>audit/empty-pipeline-fix</code>, non commités ; la migration 0011 (seuil 0,1 → 0,5) n'est pas appliquée.</li>
+    <li><strong>Produits</strong> : aucun mAP mesuré faute de test annoté ; le modèle actuel rate les produits isolés.</li>
+    <li><strong>Sections automatiques</strong> : elles sont construites en bandes horizontales à partir des boîtes des rangées, ce qui échoue en perspective (une seule section sur l'image de référence).</li>
+    <li><strong>Test des vides</strong> : 4 images sur 69 restent proches d'une image de train ; les résultats sont donc donnés sur les 65 autres.</li>
+    <li><strong>Mode serveur d'inférence</strong> : couvert par des tests simulés seulement, pas encore essayé avec le conteneur Docker réel.</li>
+  </ul>
+  <p>Prochaines étapes :</p>
+  <ul class="tasks">
+    <li>Régénérer les clés du <code>.env</code> (Roboflow, Telegram, n8n), retirer le fichier du suivi git et purger l'historique si le dépôt est public</li>
+    <li>Corriger <code>ROBOFLOW_EMPTY_MODEL_ID</code> dans le <code>.env</code>, qui impose encore <code>11-1-2</code></li>
+    <li>Relire et commiter le correctif, puis appliquer la migration 0011</li>
+    <li>Démarrer le serveur d'inférence local et comparer ses résultats à l'inférence locale sur les 69 images de test</li>
+    <li>Redessiner le plan de la caméra boissons : une zone par baie et par niveau</li>
+    <li>Construire les sections automatiques à partir des polygones de rangées, et non de leurs boîtes</li>
+  </ul>
+</section>
+
+</body>
+</html>

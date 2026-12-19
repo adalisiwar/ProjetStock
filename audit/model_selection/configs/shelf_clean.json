@@ -1,0 +1,6 @@
+{"task": "shelf", "test_set_name": "shelf_seg_v1_test_clean",
+ "images": "computer_vison/shelf/shelf segmentation.v1i.yolov8/test/images", "labels": "computer_vison/shelf/shelf segmentation.v1i.yolov8/test/labels", "exclude": ["frame_03_jpg.rf.78a66b8db58a009f60519f8fa07d702e.jpg","xmen-2-_JPG.rf.6d8808cc5e917c1ceb9315a862fe43cd.jpg","xmen-25-_jpg.rf.581444d384b677cec9c7a587d6f77e4a.jpg"],
+ "models": [
+  {"name": "segment_shelf_rows_yolo11n", "kind": "ultralytics", "weights": "computer_vison/3_models/segment_shelf_rows.pt", "deploy_conf": 0.1},
+  {"name": "shelf_runs_train_yolov8n", "kind": "ultralytics", "weights": "computer_vison/shelf/runs/segment/train/weights/best.pt", "deploy_conf": 0.25}
+ ]}

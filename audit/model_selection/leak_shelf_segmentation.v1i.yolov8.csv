@@ -1,0 +1,13 @@
+test_image,source,source_in_train,min_phash_distance,closest_train_image,phash_leak
+frame_03_jpg.rf.78a66b8db58a009f60519f8fa07d702e.jpg,frame_03,False,4,frame_04_jpg.rf.5dab07f2fee7a935cac7b639218d086a.jpg,True
+image_st_real-23-_jpg.rf.fba6cb8781900f272aad70e636de12c3.jpg,image_st_real-23-,False,18,image_st_real-7-_jpg.rf.a595681069476573cbbef8d709907762.jpg,False
+image_st_real-29-_jpg.rf.519d5e6e648a0cc05601c2188a9e75c5.jpg,image_st_real-29-,False,20,frame_00865_jpg.rf.0e6d6bb405c120c798f888910d40f0b0.jpg,False
+IMG_7716_JPG.rf.8e1dee3fdc9aa381cb0cf8beab81a784.jpg,img_7716,False,10,IMG_7715_JPG.rf.1baa10bf012723ba7ee678967665c765.jpg,False
+IMG_7722_JPG.rf.bcc4f1bf4587371135c83e9a77e4aee7.jpg,img_7722,False,10,IMG_7721_JPG.rf.9a46f264b0cd45f630e897a87c05c771.jpg,False
+IMG_7730_JPG.rf.969fa30c6d5e4bf62d89978e44b26ed8.jpg,img_7730,False,20,image_st_real-21-_jpg.rf.907202ecfbc85355b89eb9903a1b7c64.jpg,False
+internet-4-_jpg.rf.04fdaccd27b34afe4c1818b7a6b2b71d.jpg,internet-4-,False,18,xmen-9-_JPG.rf.82cf723405b9a7679de6d5562924dee2.jpg,False
+xmen-2-_JPG.rf.6d8808cc5e917c1ceb9315a862fe43cd.jpg,xmen-2-,False,2,xmen-3-_JPG.rf.1bf1ed9778881507e8a64c683c9fdbf2.jpg,True
+xmen-24-_jpg.rf.c6ee0c91aa9e44ac7eff020555803e99.jpg,xmen-24-,False,18,frame_00379_jpg.rf.bae2f3a97fc4d51a66085e5136f4c204.jpg,False
+xmen-25-_jpg.rf.581444d384b677cec9c7a587d6f77e4a.jpg,xmen-25-,False,2,xmen-26-_jpg.rf.43aff63bdab5be5f3d876351eb978208.jpg,True
+xmen-5-_JPG.rf.9b8b2b124b3a19fd96acba17ffa24a54.jpg,xmen-5-,False,18,image_st_real-25-_jpg.rf.1488f18a7d8988077f8f306de18e361b.jpg,False
+xmen-7-_JPG.rf.b52435ccc8c52b680d3a11a3cd74c6b1.jpg,xmen-7-,False,16,frame_02_jpg.rf.2ee2df77afa86d139187f3aec9a39b1f.jpg,False

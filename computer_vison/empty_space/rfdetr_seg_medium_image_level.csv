@@ -1,0 +1,9 @@
+model,split,conf,images sans vide,fausses alertes %,images avec vide,vides detectes %
+rfdetr-seg,val,0.25,41,14.6,97,95.9
+rfdetr-seg,val,0.5,41,14.6,97,95.9
+rfdetr-seg,val,0.7,41,9.8,97,90.7
+rfdetr-seg,val,0.9,41,0.0,97,71.1
+rfdetr-seg,test,0.25,24,29.2,45,100.0
+rfdetr-seg,test,0.5,24,29.2,45,97.8
+rfdetr-seg,test,0.7,24,12.5,45,95.6
+rfdetr-seg,test,0.9,24,0.0,45,68.9

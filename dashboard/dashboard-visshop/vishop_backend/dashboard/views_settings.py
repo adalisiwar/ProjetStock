@@ -90,8 +90,11 @@ def site_config_view(request):
 
             # Alerts
             "alerts_enabled": cfg.alerts_enabled,
+            "save_alerts": getattr(cfg, "save_alerts", cfg.alerts_enabled),
+            "retention_days": getattr(cfg, "retention_days", 0),
             "telegram_chat_id": cfg.telegram_chat_id or "",
             "manager_id": getattr(cfg, "manager_id", "") or "",
+            "n8n_webhook_url": getattr(cfg, "n8n_webhook_url", "") or os.getenv("N8N_WEBHOOK_URL", ""),
             "whatsapp_manager_phone": os.getenv("WHATSAPP_MANAGER_PHONE", ""),
             "notification_cooldown_seconds": getattr(cfg, "notification_cooldown_seconds", 90) or 90,
 
@@ -126,8 +129,14 @@ def site_config_view(request):
 
         # Alerts
         cfg.alerts_enabled   = _bool(data.get("alerts_enabled"), cfg.alerts_enabled)
-        cfg.telegram_chat_id = data.get("telegram_chat_id", cfg.telegram_chat_id or "")
+        if "save_alerts" in data and hasattr(cfg, "save_alerts"):
+            cfg.save_alerts = _bool(data.get("save_alerts"), getattr(cfg, "save_alerts", True))
+        if "retention_days" in data and hasattr(cfg, "retention_days"):
+            cfg.retention_days = max(0, _int(data.get("retention_days"), getattr(cfg, "retention_days", 0) or 0))
+        cfg.telegram_chat_id = str(data.get("telegram_chat_id", cfg.telegram_chat_id or "") or "").strip()
         cfg.manager_id = data.get("manager_id", getattr(cfg, "manager_id", "") or "")
+        if "n8n_webhook_url" in data and hasattr(cfg, "n8n_webhook_url"):
+            cfg.n8n_webhook_url = str(data.get("n8n_webhook_url") or "").strip()
         if "whatsapp_manager_phone" in data:
             try:
                 normalized_phone = _normalize_whatsapp_phone(data.get("whatsapp_manager_phone"))
@@ -166,8 +175,11 @@ def site_config_view(request):
             "ok": True,
             "config": {
                 "alerts_enabled": cfg.alerts_enabled,
+                "save_alerts": getattr(cfg, "save_alerts", cfg.alerts_enabled),
+                "retention_days": getattr(cfg, "retention_days", 0),
                 "telegram_chat_id": cfg.telegram_chat_id or "",
                 "manager_id": getattr(cfg, "manager_id", "") or "",
+                "n8n_webhook_url": getattr(cfg, "n8n_webhook_url", "") or "",
                 "whatsapp_manager_phone": os.getenv("WHATSAPP_MANAGER_PHONE", ""),
                 "notification_cooldown_seconds": getattr(cfg, "notification_cooldown_seconds", 90) or 90,
                 "warn_empty_pct": cfg.warn_empty_pct,

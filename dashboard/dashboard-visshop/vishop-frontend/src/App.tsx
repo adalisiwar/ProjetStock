@@ -18,12 +18,40 @@ const BRAND = {
   warning:       "#f59e0b",
   alert:         "#ef4444",
 };
+const ZONE_COLORS = ["#2563eb", "#16a34a", "#f97316", "#9333ea", "#0891b2", "#e11d48", "#ca8a04", "#4f46e5"];
 
 /* Types */
 type Stats  = { totalShelves: number; totalProducts: number; fillPct: number; emptyPct: number };
-type Shelf  = { id: string; totalProducts: number; gaps?: number; emptyPct: number; status: "OK"|"Warning"|"Alert"; isFilled?: boolean };
+type Shelf  = { id: string; name?: string; displayName?: string; order?: number; totalProducts: number; gaps?: number; emptyPct: number; status: "OK"|"Warning"|"Alert"; isFilled?: boolean };
+type ShelfZone = { id: string; name: string; points: { x: number; y: number }[] };
+type ShelfLayout = { id: number; name: string; aisle_name?: string; zones: ShelfZone[] };
 type DetectionBox = { x1: number; y1: number; x2: number; y2: number };
-type Detections = { shelves: DetectionBox[]; products: DetectionBox[]; emptySpaces: DetectionBox[] };
+type DetectionPolygon = {
+  points: { x: number; y: number }[];
+  name?: string;
+  confidence?: number;
+  // "bbox_fallback": confident detection whose mask was unusable, drawn as its box.
+  maskStatus?: "ok" | "repaired" | "bbox_fallback";
+};
+type EmptyModelInfo = {
+  modelId: string;
+  backend: string;
+  confidence: number;
+  received: number;
+  kept: number;
+  below_confidence: number;
+  small: number;
+  duplicates: number;
+  invalid_masks: { confidence: number; reason: string; kept_as: string }[];
+};
+type Detections = {
+  shelves: DetectionBox[];
+  shelfRows: DetectionPolygon[];
+  products: DetectionBox[];
+  emptySpaces: DetectionPolygon[];
+  emptyProductOverlaps: DetectionPolygon[];
+  emptyModel?: EmptyModelInfo;
+};
 type AnalysisStatus = "ready" | "running" | "paused" | "completed" | "error";
 type AnalysisEvent = { time: number; hasEmptySpace: boolean; emptyPct: number };
 
@@ -32,6 +60,7 @@ type AlertT = {
   createdAt: string;
   severity: "warning" | "alert";
   shelfId: string;
+  shelfName?: string;
   emptyPct: number;
   gaps: number;
   products: number;
@@ -50,11 +79,6 @@ type Config = {
   manager_id: string;
   whatsapp_manager_phone?: string;
   notification_cooldown_seconds?: number;
-  warn_empty_pct: number;
-  warn_min_products: number;
-  alert_empty_pct: number;
-  alert_min_products: number;
-
   empty_conf: number | string;
   product_conf: number | string;
   shelf_conf: number | string;
@@ -281,6 +305,7 @@ function severityBadge(s: AlertT["severity"]) {
 export default function App() {
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [sourcePreviewUrl, setSourcePreviewUrl] = useState<string>();
   const [selectedVideoFile, setSelectedVideoFile] = useState<File | null>(null);
   const [sourceType, setSourceType] = useState<"image" | "video" | "camera">("image");
   const [sourceUrl, setSourceUrl] = useState("");
@@ -299,7 +324,30 @@ export default function App() {
   const [lastAnalyzedAt, setLastAnalyzedAt] = useState<string>();
 
   const [imageUrl, setImageUrl] = useState<string>();
-  const [detections, setDetections] = useState<Detections>({ shelves: [], products: [], emptySpaces: [] });
+  const [processedVideoUrl, setProcessedVideoUrl] = useState<string>();
+  const [processedImageSize, setProcessedImageSize] = useState({ width: 0, height: 0 });
+  const [shelfLayouts, setShelfLayouts] = useState<ShelfLayout[]>([]);
+  const [selectedLayoutId, setSelectedLayoutId] = useState("");
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
+  const [layoutName, setLayoutName] = useState("");
+  const [layoutAisleName, setLayoutAisleName] = useState("");
+  const [layoutSourceUrl, setLayoutSourceUrl] = useState("");
+  const [layoutDraftZones, setLayoutDraftZones] = useState<ShelfZone[]>([]);
+  const [drawingPoints, setDrawingPoints] = useState<{ x: number; y: number }[]>([]);
+  const [zoneCategoryName, setZoneCategoryName] = useState("");
+  const [editorImageSize, setEditorImageSize] = useState({ width: 0, height: 0 });
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [savingLayout, setSavingLayout] = useState(false);
+  const [showProductDetections, setShowProductDetections] = useState(false);
+  const [showShelfRows, setShowShelfRows] = useState(false);
+  const [showEmptySpaces, setShowEmptySpaces] = useState(true);
+  const [detections, setDetections] = useState<Detections>({
+    shelves: [],
+    shelfRows: [],
+    products: [],
+    emptySpaces: [],
+    emptyProductOverlaps: [],
+  });
   const [stats, setStats] = useState<Stats | null>(null);
   const [shelves, setShelves] = useState<Shelf[]>([]);
   const [shelfStatusFilter, setShelfStatusFilter] = useState<"all" | Shelf["status"]>("all");
@@ -374,6 +422,136 @@ export default function App() {
   useEffect(() => { listAlerts(); }, []);
   useEffect(() => { setAlerts(prev => applyRetention(prev)); }, [cfg?.retention_days]);
 
+  const loadShelfLayouts = async () => {
+    const response = await fetch("/api/shelf-layouts/");
+    if (!response.ok) throw new Error(`Could not load shelf layouts (HTTP ${response.status}).`);
+    const data: ShelfLayout[] = await response.json();
+    setShelfLayouts(Array.isArray(data) ? data : []);
+  };
+
+  useEffect(() => {
+    void loadShelfLayouts().catch(error => {
+      console.error("Failed to load shelf layouts:", error);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (sourceType !== "camera" || !sourceUrl.trim()) return;
+    setSelectedLayoutId("");
+    const timer = window.setTimeout(() => {
+      void fetch(`/api/shelf-layouts/?source_url=${encodeURIComponent(sourceUrl.trim())}`)
+        .then(async response => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return await response.json() as ShelfLayout | null;
+        })
+        .then(layout => {
+          if (layout) setSelectedLayoutId(String(layout.id));
+        })
+        .catch(error => console.error("Failed to match camera shelf layout:", error));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [sourceType, sourceUrl]);
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setSourcePreviewUrl(undefined);
+      return;
+    }
+    const url = URL.createObjectURL(selectedFile);
+    setSourcePreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
+
+  const selectedShelfLayout = shelfLayouts.find(layout => String(layout.id) === selectedLayoutId);
+  const isCompleteVideoMode = sourceType === "video" && (!liveMode || !!selectedVideoFile);
+  const shelfLayoutEditorImage = sourcePreviewUrl || imageUrl;
+
+  const openShelfLayoutEditor = () => {
+    if (!shelfLayoutEditorImage) {
+      setEditorError("Choose or analyze an image before drawing product zones.");
+      return;
+    }
+    setEditorError(null);
+    setDrawingPoints([]);
+    setZoneCategoryName("");
+    setLayoutDraftZones(selectedShelfLayout?.zones ?? []);
+    setLayoutName(selectedShelfLayout?.name ?? "");
+    setLayoutAisleName(selectedShelfLayout?.aisle_name ?? "");
+    setLayoutSourceUrl(sourceType === "camera" ? sourceUrl : "");
+    setLayoutEditorOpen(true);
+  };
+
+  const addShelfZone = () => {
+    const name = zoneCategoryName.trim();
+    if (!name) {
+      setEditorError("Enter a category name for this polygon.");
+      return;
+    }
+    if (drawingPoints.length < 3) {
+      setEditorError("Draw at least 3 points to create a zone.");
+      return;
+    }
+    setLayoutDraftZones(zones => [
+      ...zones,
+      { id: crypto.randomUUID().replaceAll("-", ""), name, points: drawingPoints },
+    ]);
+    setDrawingPoints([]);
+    setZoneCategoryName("");
+    setEditorError(null);
+  };
+
+  const saveShelfLayout = async () => {
+    const name = layoutName.trim();
+    if (!name || layoutDraftZones.length === 0) {
+      setEditorError("Enter a layout name and add at least one category polygon.");
+      return;
+    }
+    setSavingLayout(true);
+    setEditorError(null);
+    try {
+      const body = {
+        ...(selectedShelfLayout ? { id: selectedShelfLayout.id } : {}),
+        ...(layoutSourceUrl.trim() ? { source_url: layoutSourceUrl.trim() } : {}),
+        name,
+        aisle_name: layoutAisleName.trim(),
+        zones: layoutDraftZones,
+      };
+      const response = await fetch("/api/shelf-layouts/", {
+        method: selectedShelfLayout ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(typeof data?.detail === "string" ? data.detail : `Could not save layout (HTTP ${response.status}).`);
+      }
+      const savedLayout = data as ShelfLayout;
+      setShelfLayouts(layouts => [
+        ...layouts.filter(layout => layout.id !== savedLayout.id),
+        savedLayout,
+      ].sort((a, b) => a.name.localeCompare(b.name)));
+      setSelectedLayoutId(String(savedLayout.id));
+      setLayoutEditorOpen(false);
+    } catch (error) {
+      setEditorError(error instanceof Error ? error.message : "Could not save layout.");
+    } finally {
+      setSavingLayout(false);
+    }
+  };
+
+  const deleteSelectedShelfLayout = async () => {
+    if (!selectedShelfLayout) return;
+    try {
+      const response = await fetch(`/api/shelf-layouts/${selectedShelfLayout.id}/`, { method: "DELETE" });
+      if (!response.ok) throw new Error(`Could not delete layout (HTTP ${response.status}).`);
+      setShelfLayouts(layouts => layouts.filter(layout => layout.id !== selectedShelfLayout.id));
+      setSelectedLayoutId("");
+    } catch (error) {
+      console.error("Failed to delete shelf layout:", error);
+      setEditorError(error instanceof Error ? error.message : "Could not delete layout.");
+    }
+  };
+
   const loadCfg = async () => {
     try {
       const r = await fetch("/api/settings/");
@@ -422,11 +600,6 @@ export default function App() {
         manager_id: cfg.manager_id,
         whatsapp_manager_phone: cfg.whatsapp_manager_phone ?? "",
         notification_cooldown_seconds: Number(cfg.notification_cooldown_seconds ?? 90),
-        warn_empty_pct: cfg.warn_empty_pct,
-        warn_min_products: cfg.warn_min_products,
-        alert_empty_pct: cfg.alert_empty_pct,
-        alert_min_products: cfg.alert_min_products,
-
         empty_conf:  toNum(cfg.empty_conf,  0.3),
         product_conf: toNum(cfg.product_conf, 0.25),
         shelf_conf:   toNum(cfg.shelf_conf,   0.25),
@@ -456,7 +629,7 @@ export default function App() {
 
   const stockBars = useMemo(
     () => shelves.map(s => ({
-      name: s.id,
+      name: s.displayName ?? s.name ?? s.id,
       Filled: Math.max(0, 100 - (s.emptyPct ?? 0)),
       Empty:  Math.max(0, (s.emptyPct ?? 0)),
     })),
@@ -473,11 +646,9 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (sourceType === "image") {
-      setLiveMode(false);
-    } else {
-      setLiveMode(true);
-    }
+    setLiveMode(sourceType === "camera");
+    setImageUrl(undefined);
+    setProcessedVideoUrl(undefined);
   }, [sourceType]);
 
   useEffect(() => {
@@ -488,6 +659,7 @@ export default function App() {
 
     const objectUrl = URL.createObjectURL(selectedVideoFile);
     setVideoPreviewUrl(objectUrl);
+    setProcessedVideoUrl(undefined);
     setAnalysisEvents([]);
     setVideoDuration(0);
     setVideoCurrentTime(0);
@@ -511,14 +683,57 @@ export default function App() {
       if (!context) return;
       context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       context.clearRect(0, 0, rect.width, rect.height);
+      if (videoPlaying || loading || (sourceType === "video" && !liveMode)) return;
 
       const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
       const offsetX = (rect.width - video.videoWidth * scale) / 2;
       const offsetY = (rect.height - video.videoHeight * scale) / 2;
-      const drawBoxes = (boxes: DetectionBox[], color: string, label: string) => {
+      const drawPolygons = (
+        polygons: DetectionPolygon[],
+        color: string,
+        label: string,
+        solidColor = false,
+        drawLabel = true,
+      ) => {
         context.strokeStyle = color;
         context.fillStyle = color;
         context.lineWidth = 3;
+        context.font = "600 12px sans-serif";
+        polygons.forEach(({ points, name }, index) => {
+          if (points.length < 3) return;
+          const polygonColor = solidColor ? color : ZONE_COLORS[index % ZONE_COLORS.length];
+          const scaledPoints = points.map(({ x, y }) => ({
+            x: offsetX + x * scale,
+            y: offsetY + y * scale,
+          }));
+          context.beginPath();
+          context.moveTo(scaledPoints[0].x, scaledPoints[0].y);
+          scaledPoints.slice(1).forEach(({ x, y }) => context.lineTo(x, y));
+          context.closePath();
+          context.fillStyle = polygonColor;
+          context.globalAlpha = 0.3;
+          context.fill();
+          context.globalAlpha = 1;
+          context.strokeStyle = polygonColor;
+          context.stroke();
+          const left = Math.min(...scaledPoints.map(point => point.x));
+          const top = Math.min(...scaledPoints.map(point => point.y));
+          if (drawLabel) {
+            const polygonLabel = name || label;
+            const textWidth = context.measureText(polygonLabel).width + 10;
+            context.fillStyle = polygonColor;
+            context.fillRect(left, Math.max(offsetY, top - 20), textWidth, 20);
+            context.fillStyle = "white";
+            context.fillText(polygonLabel, left + 5, Math.max(offsetY + 14, top - 6));
+            context.fillStyle = polygonColor;
+          }
+        });
+      };
+
+      const drawProductBoxes = (boxes: DetectionBox[], color: string, label: string) => {
+        context.strokeStyle = color;
+        context.fillStyle = color;
+        context.lineWidth = 2;
         context.font = "600 12px sans-serif";
         boxes.forEach(({ x1, y1, x2, y2 }) => {
           const left = offsetX + x1 * scale;
@@ -534,7 +749,15 @@ export default function App() {
         });
       };
 
-      drawBoxes(detections.emptySpaces, "#dc2626", "Empty space");
+      if (showShelfRows) {
+        drawPolygons(detections.shelfRows, "#2563eb", "Shelf row");
+      }
+      if (showProductDetections) {
+        drawProductBoxes(detections.products, "#16a34a", "Product");
+      }
+      if (showEmptySpaces) {
+        drawPolygons(detections.emptySpaces, "#f97316", "empty", true, false);
+      }
     };
 
     video.addEventListener("loadedmetadata", draw);
@@ -544,10 +767,14 @@ export default function App() {
       video.removeEventListener("loadedmetadata", draw);
       window.removeEventListener("resize", draw);
     };
-  }, [detections, videoPreviewUrl]);
+  }, [detections, liveMode, loading, showEmptySpaces, showProductDetections, showShelfRows, sourceType, videoPlaying, videoPreviewUrl]);
 
   useEffect(() => {
-    if (!liveMode || sourceType === "image" || (sourceType === "video" && videoPreviewUrl && !videoPlaying)) {
+    if (
+      !liveMode
+      || sourceType === "image"
+      || (sourceType === "video" && (selectedVideoFile || (videoPreviewUrl && !videoPlaying)))
+    ) {
       if (liveTimerRef.current) {
         window.clearInterval(liveTimerRef.current);
         liveTimerRef.current = null;
@@ -573,8 +800,16 @@ export default function App() {
   }, [liveMode, sourceType, sourceUrl, selectedVideoFile, videoPreviewUrl, videoPlaying]);
 
   const analyze = async (completeVideo = false) => {
-    if (loading) return;
+    if (loading || analysisAbortRef.current) return;
     if (!completeVideo && sourceType === "video" && videoRef.current?.ended) return;
+
+    const sampleVideoFrame = liveMode && sourceType === "video" && !!videoPreviewUrl && !selectedVideoFile;
+    const videoElement = sampleVideoFrame ? videoRef.current : null;
+    if (sampleVideoFrame && (!videoElement || !videoElement.videoWidth || !videoElement.videoHeight)) {
+      alert("Wait for the selected video to finish loading, then analyze again.");
+      return;
+    }
+    const sampledVideoTime = videoElement?.currentTime;
 
     const isImageSource = sourceType === "image";
     const hasFile = !!selectedFile;
@@ -593,18 +828,41 @@ export default function App() {
 
     setLoading(true);
     setAnalysisStatus("running");
+    if (completeVideo) {
+      setAnalyzedFrames(0);
+      setAnalysisEvents([]);
+      setImageUrl(undefined);
+      setProcessedVideoUrl(undefined);
+    }
     const abortController = new AbortController();
     analysisAbortRef.current = abortController;
     try {
       const fd = new FormData();
-      fd.append("source_type", sourceType);
-      if (liveMode) fd.append("max_frames", "1");
+      fd.append("source_type", sampleVideoFrame ? "image" : sourceType);
+      if (selectedLayoutId) fd.append("shelf_layout_id", selectedLayoutId);
+      if (liveMode && !completeVideo && !sampleVideoFrame) fd.append("max_frames", "1");
       if (completeVideo) fd.append("complete_video", "1");
-      if (liveMode && videoRef.current && Number.isFinite(videoRef.current.currentTime)) {
+      if (liveMode && !completeVideo && !sampleVideoFrame && videoRef.current && Number.isFinite(videoRef.current.currentTime)) {
         fd.append("timestamp_ms", String(Math.round(videoRef.current.currentTime * 1000)));
       }
 
-      if (isImageSource && selectedFile) {
+      if (sampleVideoFrame && videoElement) {
+        if (!videoElement.paused) videoElement.pause();
+        const frameCanvas = document.createElement("canvas");
+        frameCanvas.width = videoElement.videoWidth;
+        frameCanvas.height = videoElement.videoHeight;
+        const frameContext = frameCanvas.getContext("2d");
+        if (!frameContext) throw new Error("Could not capture the current video frame.");
+        frameContext.drawImage(videoElement, 0, 0, frameCanvas.width, frameCanvas.height);
+        const frameBlob = await new Promise<Blob>((resolve, reject) => {
+          frameCanvas.toBlob(
+            blob => blob ? resolve(blob) : reject(new Error("Could not encode the captured video frame.")),
+            "image/jpeg",
+            0.95,
+          );
+        });
+        fd.append("file", frameBlob, "video-frame.jpg");
+      } else if (isImageSource && selectedFile) {
         fd.append("file", selectedFile);
       } else if (sourceType === "video" && selectedVideoFile) {
         fd.append("file", selectedVideoFile);
@@ -612,34 +870,65 @@ export default function App() {
         fd.append("source_url", sourceUrl.trim());
       }
 
-      const endpoint = liveMode && (sourceType === "video" || sourceType === "camera")
+      const endpoint = !sampleVideoFrame && (completeVideo || (liveMode && (sourceType === "video" || sourceType === "camera")))
         ? "/api/analyse/live/"
         : "/api/analyse/";
 
       const res = await fetch(endpoint, { method: "POST", body: fd, signal: abortController.signal });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "prediction failed");
+        const err = await res.json().catch(() => null);
+        const detail = typeof err?.detail === "string"
+          ? err.detail
+          : `Analysis failed (HTTP ${res.status})`;
+        throw new Error(detail);
       }
       const data = await res.json();
+      if (completeVideo && typeof data.annotated_video_url !== "string") {
+        throw new Error("Video analysis finished without an annotated output video.");
+      }
 
       setImageUrl(data.image_url);
-      setDetections(data.detections || { shelves: [], products: [], emptySpaces: [] });
+      if (completeVideo) setProcessedVideoUrl(data.annotated_video_url);
+      setDetections({
+        shelves: data.detections?.shelves ?? [],
+        shelfRows: data.detections?.shelfRows ?? [],
+        products: data.detections?.products ?? [],
+        emptySpaces: data.detections?.emptySpaces ?? [],
+        emptyProductOverlaps: data.detections?.emptyProductOverlaps ?? [],
+        emptyModel: data.detections?.emptyModel,
+      });
       setStats(data.stats);
       setShelves(data.shelves || []);
-      setAnalyzedFrames(data.frames_analyzed ?? 1);
+      const isVideoAnalysis = completeVideo || (liveMode && (sourceType === "video" || sourceType === "camera"));
+      const framesInResponse = Number.isFinite(data.frames_analyzed)
+        ? Math.max(0, Math.trunc(data.frames_analyzed))
+        : isVideoAnalysis ? 0 : 1;
+      if (isVideoAnalysis && framesInResponse === 0) {
+        throw new Error("Video analysis completed without processing any frames.");
+      }
+      setAnalyzedFrames(previous => (
+        completeVideo
+          ? framesInResponse
+          : liveMode && (sourceType === "video" || sourceType === "camera")
+            ? previous + framesInResponse
+            : framesInResponse
+      ));
       setLastAnalyzedAt(new Date().toLocaleTimeString());
       if (liveMode && sourceType === "video" && videoRef.current) {
         setAnalysisEvents(previous => [
           ...previous,
           {
-            time: videoRef.current?.currentTime ?? 0,
+            time: sampledVideoTime ?? videoRef.current?.currentTime ?? 0,
             hasEmptySpace: (data.detections?.emptySpaces?.length ?? 0) > 0,
             emptyPct: data.stats?.emptyPct ?? 0,
           },
         ].slice(-100));
       }
-      if (!liveMode || completeVideo) setAnalysisStatus("completed");
+      if (sampleVideoFrame) {
+        setAnalysisStatus("paused");
+      } else if (!liveMode || completeVideo || (sourceType === "video" && videoRef.current?.ended)) {
+        setAnalysisStatus("completed");
+      }
 
       const allowSave = cfg?.save_alerts ?? cfg?.alerts_enabled ?? true;
       if (allowSave && Array.isArray(data.alerts) && data.alerts.length > 0) {
@@ -769,11 +1058,21 @@ export default function App() {
               {statusLabel[analysisStatus]}
             </span>
             <span className="text-sm text-zinc-600">Frames analyzed: <strong>{analyzedFrames}</strong></span>
+            {detections.emptyModel && (
+              <span
+                className="text-xs text-zinc-500"
+                title={`Threshold ${Math.round(detections.emptyModel.confidence * 100)}%; received ${detections.emptyModel.received}; filtered below threshold ${detections.emptyModel.below_confidence}, small ${detections.emptyModel.small}, duplicates ${detections.emptyModel.duplicates}.`}
+              >
+                Empty-space model: <strong>{detections.emptyModel.modelId}</strong> ({detections.emptyModel.backend}) ·
+                {detections.emptyModel.received} received / {detections.emptyModel.kept} shown
+                {detections.emptyModel.duplicates > 0 && ` · ${detections.emptyModel.duplicates} duplicate(s) removed`}
+              </span>
+            )}
             {lastAnalyzedAt && <span className="text-sm text-zinc-500">Last update: {lastAnalyzedAt}</span>}
             {videoDuration > 0 && videoPreviewUrl && (
               <div className="min-w-[220px] flex-1 basis-full sm:basis-auto">
                 <div className="mb-1 flex justify-between text-[11px] text-zinc-500">
-                  <span>Video progress</span>
+                  <span>Source video progress</span>
                   <span>{`${Math.round((videoCurrentTime / videoDuration) * 100)}%`}</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
@@ -874,25 +1173,65 @@ export default function App() {
                   </div>
                 )}
 
+                <div className="space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
+                  <label className="block text-xs font-medium text-zinc-700" htmlFor="shelf-layout-select">
+                    Product categories / camera layout
+                  </label>
+                  <select
+                    id="shelf-layout-select"
+                    value={selectedLayoutId}
+                    onChange={event => setSelectedLayoutId(event.target.value)}
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="">Use detected shelf rows</option>
+                    {shelfLayouts.map(layout => (
+                      <option key={layout.id} value={layout.id}>
+                        {layout.name} ({layout.zones.length} categories)
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] leading-4 text-zinc-500">
+                      Choose a saved camera layout or draw named category polygons.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={openShelfLayoutEditor}
+                      disabled={!sourcePreviewUrl && !imageUrl}
+                      className="shrink-0 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-700 disabled:opacity-50"
+                    >
+                      {selectedShelfLayout ? "Edit zones" : "Draw zones"}
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-xs text-zinc-600">
                     <input
                       type="checkbox"
                       checked={liveMode}
                       onChange={(e) => setLiveMode(e.target.checked)}
-                      disabled={sourceType === "image"}
+                      disabled={sourceType === "image" || !!selectedVideoFile}
                     />
                     Live stream mode
                   </label>
                   <button
-                    onClick={() => void analyze(sourceType === "video" && !videoPreviewUrl)}
+                    onClick={() => {
+                    void analyze(isCompleteVideoMode);
+                    }}
                     aria-disabled={loading || (sourceType === "image" ? !selectedFile : !sourceUrl.trim())}
                     disabled={loading || (sourceType === "image" ? !selectedFile : sourceType === "video" ? !(sourceUrl.trim() || selectedVideoFile) : !sourceUrl.trim())}
                     className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition active:scale-[.98] disabled:opacity-60 bg-gradient-to-r from-indigo-600 to-blue-500 shadow-sm hover:from-indigo-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-indigo-300"
                   >
-                    {loading ? "Analyzing..." : liveMode && (sourceType === "video" || sourceType === "camera") ? "Analyze stream" : "Analyze"}
+                    {loading
+                      ? "Analyzing..."
+                      : isCompleteVideoMode
+                        ? "Analyze every frame"
+                        : liveMode && (sourceType === "video" || sourceType === "camera")
+                          ? "Analyze stream"
+                          : "Analyze"}
                   </button>
-                  {loading && (
+                  {loading && !isCompleteVideoMode && (
                     <button
                       type="button"
                       onClick={stopAnalysis}
@@ -902,6 +1241,11 @@ export default function App() {
                     </button>
                   )}
                 </div>
+                {sourceType === "video" && videoPreviewUrl && (
+                  <p className="text-[11px] leading-4 text-zinc-500">
+                    Every decoded frame is analyzed locally; the annotated result preserves source order and timing. Full processing may take several minutes.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -914,14 +1258,13 @@ export default function App() {
               <div className={videoPreviewUrl ? "grid gap-4 md:grid-cols-2" : "block"}>
                 {videoPreviewUrl && (
                   <div>
-                    <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Live detections</div>
+                    <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Source video</div>
                     <div className="relative h-[360px] overflow-hidden rounded-xl bg-black">
                       <video
                         ref={videoRef}
                         src={videoPreviewUrl}
                         controls
                         muted
-                        autoPlay
                         playsInline
                         onLoadedMetadata={(event) => {
                           setVideoDuration(event.currentTarget.duration);
@@ -931,19 +1274,25 @@ export default function App() {
                         onPlay={() => setVideoPlaying(true)}
                         onPause={() => {
                           setVideoPlaying(false);
-                          if (!videoRef.current?.ended && !loading) {
+                          if (!videoRef.current?.ended && !analysisAbortRef.current) {
                             setAnalysisStatus("paused");
-                            void analyze();
                           }
                         }}
                         onEnded={() => {
                           setVideoPlaying(false);
-                          setAnalysisStatus("completed");
+                          if (!analysisAbortRef.current && analyzedFrames > 0) {
+                            setAnalysisStatus("completed");
+                          }
                         }}
                         className="h-full w-full object-contain"
                       />
                       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
                     </div>
+                    {processedVideoUrl ? (
+                      <p className="mt-3 text-xs text-zinc-500">
+                        {analyzedFrames} frames analyzed. Scrub the annotated result to inspect detections frame by frame.
+                      </p>
+                    ) : (
                     <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
                       <div className="mb-2 flex items-center justify-between text-xs text-zinc-500">
                         <span>Empty-space timeline</span>
@@ -968,15 +1317,149 @@ export default function App() {
                         <span>{videoDuration ? `${Math.floor(videoDuration / 60)}:${String(Math.floor(videoDuration % 60)).padStart(2, "0")}` : "--:--"}</span>
                       </div>
                     </div>
+                    )}
                   </div>
                 )}
                 <div>
-                  <div className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Detection boxes</div>
-                  {imageUrl ? (
-                    <img src={imageUrl} alt="Processed detection" className="h-[360px] w-full rounded-xl bg-zinc-50 object-contain" />
+                  {!processedVideoUrl && <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showProductDetections}
+                        onChange={event => setShowProductDetections(event.target.checked)}
+                      />
+                      <span className="text-green-700">Products ({detections.products.length})</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showShelfRows}
+                        onChange={event => setShowShelfRows(event.target.checked)}
+                      />
+                      <span className="text-blue-700">
+                        {selectedShelfLayout ? "Category zones" : "Shelf areas"} ({detections.shelves.length})
+                      </span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showEmptySpaces}
+                        onChange={event => setShowEmptySpaces(event.target.checked)}
+                      />
+                      <span className="text-rose-700">Empty spaces ({detections.emptySpaces.length})</span>
+                    </label>
+                  </div>}
+                  {processedVideoUrl ? (
+                    <div className="h-[360px] w-full overflow-hidden rounded-xl bg-black">
+                      <video
+                        key={processedVideoUrl}
+                        src={processedVideoUrl}
+                        controls
+                        playsInline
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  ) : imageUrl ? (
+                    <div className="relative h-[360px] w-full overflow-hidden rounded-xl bg-zinc-50">
+                      <img
+                        src={imageUrl}
+                        alt="Processed detection"
+                        className="h-full w-full object-contain"
+                        onLoad={event => setProcessedImageSize({
+                          width: event.currentTarget.naturalWidth,
+                          height: event.currentTarget.naturalHeight,
+                        })}
+                      />
+                      {processedImageSize.width > 0 && processedImageSize.height > 0 && (
+                        <svg
+                          className="pointer-events-none absolute inset-0 h-full w-full"
+                          viewBox={`0 0 ${processedImageSize.width} ${processedImageSize.height}`}
+                          preserveAspectRatio="xMidYMid meet"
+                          aria-hidden="true"
+                        >
+                          <defs>
+                            <pattern
+                              id="empty-product-overlap"
+                              width="8"
+                              height="8"
+                              patternUnits="userSpaceOnUse"
+                              patternTransform="rotate(45)"
+                            >
+                              <rect width="8" height="8" fill="#f59e0b" fillOpacity="0.12" />
+                              <line x1="0" y1="0" x2="0" y2="8" stroke="#b45309" strokeWidth="1" />
+                            </pattern>
+                          </defs>
+                          {showShelfRows && detections.shelfRows.map(({ points, name }, index) => (
+                            <polygon
+                              key={`shelf-row-${index}`}
+                              points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
+                              fill={ZONE_COLORS[index % ZONE_COLORS.length]}
+                              fillOpacity="0.3"
+                              stroke={ZONE_COLORS[index % ZONE_COLORS.length]}
+                              strokeWidth="1.5"
+                              strokeLinejoin="round"
+                              vectorEffect="non-scaling-stroke"
+                            >
+                              <title>{name || "Detected shelf row"}</title>
+                            </polygon>
+                          ))}
+                          {showEmptySpaces && detections.emptySpaces.map(({ points, maskStatus }, index) => {
+                            const isBoxFallback = maskStatus === "bbox_fallback";
+                            return (
+                              <g key={`empty-${index}`}>
+                                <polygon
+                                  points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
+                                  fill={isBoxFallback ? "#facc15" : "#f97316"}
+                                  fillOpacity="0.12"
+                                  stroke={isBoxFallback ? "#ca8a04" : "#ea580c"}
+                                  strokeWidth="1.6"
+                                  strokeDasharray={isBoxFallback ? "5 3" : undefined}
+                                  strokeLinejoin="round"
+                                  vectorEffect="non-scaling-stroke"
+                                >
+                                  <title>
+                                    {`Empty space${isBoxFallback ? " (mask unavailable, box shown)" : ""}`}
+                                  </title>
+                                </polygon>
+                              </g>
+                            );
+                          })}
+                          {showProductDetections && detections.products.map(({ x1, y1, x2, y2 }, index) => (
+                            <rect
+                              key={`product-${index}`}
+                              x={x1}
+                              y={y1}
+                              width={x2 - x1}
+                              height={y2 - y1}
+                              fill="#22c55e"
+                              fillOpacity="0.05"
+                              stroke="#16a34a"
+                              strokeWidth="1.25"
+                              vectorEffect="non-scaling-stroke"
+                            >
+                              <title>{`Product ${index + 1}`}</title>
+                            </rect>
+                          ))}
+                          {showEmptySpaces && detections.emptyProductOverlaps.map(({ points }, index) => (
+                            <polygon
+                              key={`empty-product-overlap-${index}`}
+                              points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
+                              fill="url(#empty-product-overlap)"
+                              stroke="#b45309"
+                              strokeWidth="1.25"
+                              strokeDasharray="4 3"
+                              strokeLinejoin="round"
+                              vectorEffect="non-scaling-stroke"
+                            >
+                              <title>Product detection overlaps an empty-space prediction; excluded from empty-area statistics.</title>
+                            </polygon>
+                          ))}
+                        </svg>
+                      )}
+                    </div>
                   ) : (
                     <div className="flex h-[360px] items-center justify-center rounded-xl border border-dashed border-zinc-300 text-sm text-zinc-500">
-                      Processed image will appear here after prediction
+                      Annotated results will appear here after analysis
                     </div>
                   )}
                 </div>
@@ -1076,7 +1559,7 @@ export default function App() {
                   )}
                   {filteredShelves.map((s) => (
                     <tr key={s.id} className="border-b border-zinc-100 last:border-0">
-                      <td className="px-3 py-2 font-medium">{s.id}</td>
+                      <td className="px-3 py-2 font-medium">{s.displayName ?? s.name ?? `Shelf ${s.id}`}</td>
                       <td className="px-3 py-2">{numberFmt(s.totalProducts)}</td>
                       <td className="px-3 py-2">{numberFmt(s.gaps ?? 0)}</td>
                       <td className="px-3 py-2">{percentFmt(s.emptyPct)}</td>
@@ -1137,7 +1620,7 @@ export default function App() {
                   className={`rounded-xl border p-3 ${a.read ? "opacity-90" : "border-zinc-300"} bg-white`}
                 >
                   <div className="mb-1 flex items-center justify-between">
-                    <div className="font-medium">Shelf {a.shelfId}</div>
+                    <div className="font-medium">{a.shelfName || `Shelf ${a.shelfId}`}</div>
                     <div className="text-xs text-zinc-500">{new Date(a.createdAt).toLocaleString()}</div>
                   </div>
 
@@ -1184,6 +1667,220 @@ export default function App() {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {layoutEditorOpen && shelfLayoutEditorImage && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+          <div className="flex max-h-[95vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between border-b border-zinc-200 px-5 py-4">
+              <div>
+                <h2 className="text-lg font-semibold">Configure product categories</h2>
+                <p className="mt-1 text-sm text-zinc-500">Click around each shelf area to draw a polygon, then name its category.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLayoutEditorOpen(false)}
+                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+              <div className="flex min-h-[300px] items-center justify-center overflow-hidden rounded-xl bg-zinc-900/5 p-2">
+                <div className="relative flex max-h-[68vh] max-w-full items-center justify-center">
+                  <img
+                    src={shelfLayoutEditorImage}
+                    alt="Image for drawing shelf category polygons"
+                    className="block max-h-[68vh] max-w-full object-contain"
+                    onLoad={event => setEditorImageSize({
+                      width: event.currentTarget.naturalWidth,
+                      height: event.currentTarget.naturalHeight,
+                    })}
+                  />
+                  {editorImageSize.width > 0 && editorImageSize.height > 0 && (
+                    <svg
+                      viewBox={`0 0 ${editorImageSize.width} ${editorImageSize.height}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="absolute inset-0 h-full w-full cursor-crosshair"
+                      onClick={event => {
+                        const matrix = event.currentTarget.getScreenCTM();
+                        if (!matrix) return;
+                        const cursor = event.currentTarget.createSVGPoint();
+                        cursor.x = event.clientX;
+                        cursor.y = event.clientY;
+                        const point = cursor.matrixTransform(matrix.inverse());
+                        const x = point.x / editorImageSize.width;
+                        const y = point.y / editorImageSize.height;
+                        if (x < 0 || x > 1 || y < 0 || y > 1) return;
+                        setDrawingPoints(current => [...current, { x, y }]);
+                        setEditorError(null);
+                      }}
+                    >
+                      {layoutDraftZones.map((zone, index) => {
+                        const color = ZONE_COLORS[index % ZONE_COLORS.length];
+                        return (
+                        <g key={zone.id}>
+                          <polygon
+                            points={zone.points.map(({ x, y }) => `${x * editorImageSize.width},${y * editorImageSize.height}`).join(" ")}
+                            fill={color}
+                            fillOpacity="0.34"
+                            stroke={color}
+                            strokeWidth="2.5"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <text
+                            x={zone.points[0].x * editorImageSize.width + 8}
+                            y={zone.points[0].y * editorImageSize.height + 20}
+                            fill="#ffffff"
+                            stroke={color}
+                            strokeWidth="3"
+                            paintOrder="stroke"
+                            fontSize="16"
+                            fontWeight="700"
+                          >
+                            {zone.name || `Category ${index + 1}`}
+                          </text>
+                        </g>
+                      );})}
+                      {drawingPoints.length > 0 && (
+                        <>
+                          {drawingPoints.length >= 2 && (
+                            <polyline
+                              points={drawingPoints.map(({ x, y }) => `${x * editorImageSize.width},${y * editorImageSize.height}`).join(" ")}
+                              fill="none"
+                              stroke="#f59e0b"
+                              strokeWidth="2"
+                              strokeDasharray="5 4"
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          )}
+                          {drawingPoints.map(({ x, y }, index) => (
+                            <circle
+                              key={`drawing-point-${index}`}
+                              cx={x * editorImageSize.width}
+                              cy={y * editorImageSize.height}
+                              r="4"
+                              fill="#f59e0b"
+                              stroke="#ffffff"
+                              strokeWidth="1.5"
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          ))}
+                        </>
+                      )}
+                    </svg>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <label className="block text-sm font-medium text-zinc-700">
+                  Camera name
+                  <input
+                    value={layoutName}
+                    onChange={event => setLayoutName(event.target.value)}
+                    maxLength={100}
+                    placeholder="e.g. Camera 1"
+                    className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-zinc-700">
+                  Aisle
+                  <input
+                    value={layoutAisleName}
+                    onChange={event => setLayoutAisleName(event.target.value)}
+                    maxLength={100}
+                    placeholder="e.g. Drinks aisle"
+                    className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-zinc-700">
+                  Camera stream URL (optional)
+                  <input
+                    value={layoutSourceUrl}
+                    onChange={event => setLayoutSourceUrl(event.target.value)}
+                    placeholder="Link this layout to a camera URL for automatic selection"
+                    className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm font-medium text-zinc-700">
+                  Category for the polygon
+                  <input
+                    value={zoneCategoryName}
+                    onChange={event => setZoneCategoryName(event.target.value)}
+                    maxLength={100}
+                    placeholder="e.g. Soft drinks"
+                    className="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm"
+                  />
+                </label>
+                <div className="text-xs text-zinc-500">
+                  Click at least 3 points on the image. Coordinates are saved proportionally, so the layout can be reused with resized frames from the same camera view.
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={addShelfZone}
+                    className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                  >
+                    Add category ({drawingPoints.length} points)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawingPoints(points => points.slice(0, -1))}
+                    disabled={drawingPoints.length === 0}
+                    className="rounded-lg border border-zinc-200 px-3 py-2 text-sm disabled:opacity-50"
+                  >
+                    Undo point
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-sm font-semibold">Categories ({layoutDraftZones.length})</div>
+                  {layoutDraftZones.map((zone, index) => (
+                    <div key={zone.id} className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 px-3 py-2 text-sm">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-sm"
+                          style={{ backgroundColor: ZONE_COLORS[index % ZONE_COLORS.length] }}
+                        />
+                        <span className="truncate">{zone.name}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setLayoutDraftZones(zones => zones.filter(candidate => candidate.id !== zone.id))}
+                        className="text-xs font-medium text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {editorError && <p className="text-sm text-rose-600" role="alert">{editorError}</p>}
+                <div className="flex flex-wrap gap-2 border-t border-zinc-200 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => void saveShelfLayout()}
+                    disabled={savingLayout}
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    {savingLayout ? "Saving…" : "Save layout"}
+                  </button>
+                  {selectedShelfLayout && (
+                    <button
+                      type="button"
+                      onClick={() => void deleteSelectedShelfLayout()}
+                      className="rounded-lg border border-rose-200 px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+                    >
+                      Delete layout
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1262,7 +1959,7 @@ export default function App() {
                           className="w-full rounded border px-3 py-2"
                           value={cfg.whatsapp_manager_phone ?? ""}
                           onChange={e => setCfg({ ...cfg!, whatsapp_manager_phone: e.target.value })}
-                          placeholder="55720370 or +21655720370"
+                          placeholder="42101426 or +21642101426"
                         />
                         <div className="mt-1 text-xs text-zinc-500">Saved as +216 followed by the 8-digit number.</div>
                       </div>
@@ -1295,39 +1992,12 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-3">
-                    <div>
-                      <div className="text-xs text-zinc-500 mb-1">Warning empty %</div>
-                      <input
-                        type="number" step="0.1" className="w-full rounded border px-3 py-2"
-                        value={cfg.warn_empty_pct}
-                        onChange={e => setCfg({ ...cfg!, warn_empty_pct: Number(e.target.value) })}
-                      />
-                    </div>
-                    <div>
-                      <div className="text-xs text-zinc-500 mb-1">Warning min products</div>
-                      <input
-                        type="number" className="w-full rounded border px-3 py-2"
-                        value={cfg.warn_min_products}
-                        onChange={e => setCfg({ ...cfg!, warn_min_products: Number(e.target.value) })}
-                      />
-                    </div>
-                    <div>
-                      <div className="text-xs text-zinc-500 mb-1">Alert empty %</div>
-                      <input
-                        type="number" step="0.1" className="w-full rounded border px-3 py-2"
-                        value={cfg.alert_empty_pct}
-                        onChange={e => setCfg({ ...cfg!, alert_empty_pct: Number(e.target.value) })}
-                      />
-                    </div>
-                    <div>
-                      <div className="text-xs text-zinc-500 mb-1">Alert min products</div>
-                      <input
-                        type="number" className="w-full rounded border px-3 py-2"
-                        value={cfg.alert_min_products}
-                        onChange={e => setCfg({ ...cfg!, alert_min_products: Number(e.target.value) })}
-                      />
-                    </div>
+                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    <div className="font-semibold">Refill alert policy</div>
+                    <p className="mt-1">
+                      Notify when any section is at least 20% empty. The overall empty percentage is shown as context.
+                      Notification percentages are rounded to the nearest 5%.
+                    </p>
                   </div>
                 </section>
 
@@ -1365,23 +2035,8 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="mt-2 grid grid-cols-1 gap-2">
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={!!cfg.draw_shelf_boxes}
-                        onChange={e => setCfg({ ...cfg!, draw_shelf_boxes: e.target.checked })}
-                      />
-                      Draw shelf boxes
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={!!cfg.draw_empty_boxes}
-                        onChange={e => setCfg({ ...cfg!, draw_empty_boxes: e.target.checked })}
-                      />
-                      Draw empty-space boxes
-                    </label>
+                  <div className="mt-2 text-xs text-zinc-500">
+                    Choose product and shelf-row overlays above the preview. Empty-space polygons are always shown.
                   </div>
                 </section>
 

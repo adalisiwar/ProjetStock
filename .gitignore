@@ -3,11 +3,40 @@
 .env.*
 !.env.example
 
-# Local n8n data
+# Local n8n data (contains the instance encryption key and credentials DB)
 n8n-local/n8n_data/
 
 # Python local environments and generated files
 **/__pycache__/
+*.py[cod]
 **/.pytest_cache/
 **/venv/
+**/.venv/
+**/.ipynb_checkpoints/
+
+# Django local data
 **/media/uploads/
+**/media/processed/
+dashboard/dashboard-visshop/vishop_backend/db.sqlite3
+
+# Datasets (keep them outside git; share via Roboflow / drive)
+Dataset/
+computer_vison/empty_space/void space in shelf/
+computer_vison/empty_space/void space in shelf v2/
+computer_vison/shelf/shelf segmentation.v1i.yolov8/
+computer_vison/empty_space/annotation_v2/labels/
+computer_vison/empty_space/annotation_v2/_review/
+
+# Model weights and training outputs
+*.pt
+*.pth
+*.onnx
+*.h5
+weights/
+experiments/
+**/runs/
+computer_vison/empty_space/empty_space_runs/
+computer_vison/empty_space/comparison_runs/
+computer_vison/empty_space/outputs/
+computer_vison/product/sku110k_yolov8m_final/
+computer_vison/empty_space/training_v3/dataset_v7_max1280/

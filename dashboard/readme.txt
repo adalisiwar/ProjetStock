@@ -77,7 +77,12 @@ VITE_API_BASE=http://localhost:8000
 
 Installer & lancer :
 
-cd frontend
-npm install
+cd "C:\Users\siwar\Desktop\ProjetStock\dashboard\dashboard-visshop\vishop_backend"
+.\venv\Scripts\Activate.ps1
+python manage.py migrate
+python manage.py runserver 8000
+
+
+cd "C:\Users\siwar\Desktop\ProjetStock\dashboard\dashboard-visshop\vishop-frontend"
 npm run dev
-# http://localhost:5173
+

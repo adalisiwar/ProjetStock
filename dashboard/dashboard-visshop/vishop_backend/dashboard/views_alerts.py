@@ -33,6 +33,7 @@ def _serialize_alert(a: Alert) -> dict:
         "createdAt": a.created_at.isoformat(),
         "severity": a.severity,
         "shelfId": a.shelf_id,
+        "shelfName": getattr(a, "shelf_name", "") or "",
         "emptyPct": empty_pct,   # May be None in newer schemas
         "gaps": gaps,            # Ditto
         "products": products,    # Ditto
