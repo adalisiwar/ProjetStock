@@ -479,6 +479,16 @@ def _aggregate_video_result(results, cfg):
     return aggregated
 
 
+# Every model file the app needs lives in this one folder (see its README.md). Relative
+# paths are resolved from the project root; VISSHOP_MODELS_DIR in .env points the backend
+# to a copy of the folder placed elsewhere (absolute path).
+MODELS_DIR = (os.getenv("VISSHOP_MODELS_DIR") or "").strip() or "computer_vison/3_models"
+
+
+def _model_path(filename: str) -> str:
+    return f"{MODELS_DIR.rstrip('/')}/{filename}"
+
+
 def _load_yolo_model(*relative_candidates: str, task: str) -> YOLO:
     """Load the first existing model path from a list of project-relative candidates."""
     backend_root = Path(__file__).resolve().parents[1]
@@ -536,7 +546,7 @@ EMPTY_DUPLICATE_IOU = 0.7
 # EMPTY_DETECTOR=roboflow switches back to the Roboflow RF-DETR model above
 # (EMPTY_MODEL_ID, run as set by ROBOFLOW_EMPTY_BACKEND).
 EMPTY_DETECTORS = {"yolo", "roboflow"}
-EMPTY_YOLO_MODEL_PATH = r"computer_vison\3_models\empty_yolo11s-seg_640_v7.pt"
+EMPTY_YOLO_MODEL_PATH = _model_path("empty_yolo11s-seg_640_v7.pt")
 EMPTY_YOLO_IMGSZ = 640
 # Each separate piece of a YOLO mask becomes its own gap, drawn with at most this many
 # vertices (straight edges; no accuracy loss on the v7 test set at 12 points).
@@ -1005,19 +1015,19 @@ def _empty_predictions_http(image, confidence: float, model_id: str):
     return payload.get("predictions") if isinstance(payload, dict) else None
 
 
+SHELF_MODEL_PATH = _model_path("segment_shelf_rows.pt")
+
+
 @lru_cache(maxsize=1)
 def _get_shelf_model() -> YOLO:
-    return _load_yolo_model(
-        r"computer_vison\3_models\segment_shelf_rows.pt",
-        task="segment",
-    )
+    return _load_yolo_model(SHELF_MODEL_PATH, task="segment")
 
 
 # Product detector: SKU-110K YOLOv8m (better recall on sparse and dense shelves than
-# the YOLO11n of 3_models, see audit/MODEL_SELECTION.md). The old model stays as a
-# fallback because the SKU weights are not versioned in git.
-PRODUCT_MODEL_PATH = r"computer_vison\product\sku110k_yolov8m_final\weights\best.pt"
-LEGACY_PRODUCT_MODEL_PATH = r"computer_vison\3_models\detect_product_empty_space.pt"
+# the older YOLO11n, see audit/MODEL_SELECTION.md). The older model stays as a
+# fallback if the SKU weights are missing (weights are not versioned in git).
+PRODUCT_MODEL_PATH = _model_path("detect_products_sku110k_yolov8m.pt")
+LEGACY_PRODUCT_MODEL_PATH = _model_path("detect_product_empty_space.pt")
 
 
 @lru_cache(maxsize=1)

@@ -409,7 +409,7 @@ class DashboardDetectionModelTests(TestCase):
         dashboard_views._get_product_model()
 
         load_model.assert_called_once_with(
-            r"computer_vison\product\sku110k_yolov8m_final\weights\best.pt", task="detect"
+            "computer_vison/3_models/detect_products_sku110k_yolov8m.pt", task="detect"
         )
 
     @patch("dashboard.views._load_yolo_model")
@@ -424,7 +424,7 @@ class DashboardDetectionModelTests(TestCase):
 
         self.assertEqual(model, "legacy model")
         self.assertEqual(
-            load_model.call_args.args[0], r"computer_vison\3_models\detect_product_empty_space.pt"
+            load_model.call_args.args[0], "computer_vison/3_models/detect_product_empty_space.pt"
         )
 
     @patch("dashboard.views._get_product_model")

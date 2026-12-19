@@ -1,12 +1,17 @@
+import sys
+from pathlib import Path
+
 from ultralytics import YOLO
-import cv2
-import os
 
+# Same weights as the backend: computer_vison/3_models/detect_products_sku110k_yolov8m.pt
+MODEL_PATH = Path(__file__).resolve().parents[1] / "3_models" / "detect_products_sku110k_yolov8m.pt"
 
-model = YOLO(r"C:\Users\ASUS\Desktop\procut-detect\sku110k_training\sku110k_yolov8m_final\weights\best.pt")
+# Usage: python predict.py <image>
+if len(sys.argv) != 2:
+    sys.exit("Usage: python predict.py <image>")
 
-
-image_path = r"C:\Users\ASUS\Downloads\test2\n.jpg"
+model = YOLO(str(MODEL_PATH))
+image_path = sys.argv[1]
 
 
 results = model.predict(
