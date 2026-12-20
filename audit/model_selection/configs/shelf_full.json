@@ -1,6 +1,0 @@
-{"task": "shelf", "test_set_name": "shelf_seg_v1_test_full",
- "images": "computer_vison/shelf/shelf segmentation.v1i.yolov8/test/images", "labels": "computer_vison/shelf/shelf segmentation.v1i.yolov8/test/labels", "exclude": [],
- "models": [
-  {"name": "segment_shelf_rows_yolo11n", "kind": "ultralytics", "weights": "computer_vison/3_models/segment_shelf_rows.pt", "deploy_conf": 0.1},
-  {"name": "shelf_runs_train_yolov8n", "kind": "ultralytics", "weights": "computer_vison/shelf/runs/segment/train/weights/best.pt", "deploy_conf": 0.25}
- ]}
